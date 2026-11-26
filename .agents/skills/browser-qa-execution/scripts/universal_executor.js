@@ -120,25 +120,27 @@ const parseMarkdownTestcase = parseTestcaseFile;
 // 4. Smart Locator Resolvers
 async function findInput(page, term) {
   const cleanTerm = term.replace(/["']/g, '').trim();
+  const generic = /^(pencarian|cari|search|kata kunci)$/i.test(cleanTerm);
+  const q = cleanTerm.replace(/(["\\])/g, '\\$1');
   const selectors = [
-    `#${cleanTerm}`,
-    `input[name="${cleanTerm}"]`,
-    `input[placeholder*="${cleanTerm}" i]`,
-    `textarea[placeholder*="${cleanTerm}" i]`,
-    `input[aria-label*="${cleanTerm}" i]`,
-    `label:has-text("${cleanTerm}") ~ input`,
-    `label:has-text("${cleanTerm}") input`,
-    `input[placeholder*="cari" i]`,
-    `input[placeholder*="search" i]`,
-    `input[type="search"]:visible`
+    ...(/^[A-Za-z][\w-]*$/.test(cleanTerm) ? [`#${cleanTerm}`] : []),
+    `input[name="${q}"]`,
+    `input[placeholder*="${q}" i]`,
+    `textarea[placeholder*="${q}" i]`,
+    `input[aria-label*="${q}" i]`,
+    `label:has-text("${q}") ~ input`,
+    `label:has-text("${q}") input`,
   ];
+  // Selector pencarian generik HANYA untuk petunjuk generik. Field spesifik (placeholder yang disebut di TC)
+  // yang tidak ada = halaman/field salah -> gagal, bukan mengisi kotak cari lain di halaman yang salah.
+  if (generic) selectors.push('input[placeholder*="cari" i]', 'input[placeholder*="search" i]', 'input[type="search"]:visible');
   for (const s of selectors) {
-    const loc = page.locator(s).first();
-    if (await loc.count() > 0 && await loc.isVisible()) return loc;
+    try {
+      const loc = page.locator(s).first();
+      if (await loc.count() > 0 && await loc.isVisible()) return loc;
+    } catch (e) { /* selector tidak valid untuk teks ini -> coba berikutnya */ }
   }
-  // Fallback ke input teks pertama HANYA untuk petunjuk generik (pencarian); field spesifik yang tidak ditemukan = gagal,
-  // supaya runner tidak mengisi field yang salah lalu melaporkan lolos.
-  if (/^(pencarian|cari|search|kata kunci)$/i.test(cleanTerm)) {
+  if (generic) {
     const fb = page.locator('input[type="search"]:visible, input[type="text"]:visible').first();
     if (await fb.count() > 0) return fb;
   }
@@ -184,9 +186,104 @@ async function findMenuItem(page, item) {
 async function waitForUiIdle(page) {
   await page.waitForTimeout(500);
   await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
-  const busy = page.locator('[aria-busy="true"]:visible, .spinner:visible, .loading:visible, [class*="skeleton"]:visible, [class*="spinner"]:visible, .ant-spin-spinning:visible');
+  const busy = page.locator('[aria-busy="true"]:visible, .spinner:visible, .loading:visible, [class*="skeleton"]:visible, [class*="spinner"]:visible, .ant-spin-spinning:visible, #nprogress .bar:visible, [class*="loader" i]:visible');
   for (let i = 0; i < 20; i++) { if ((await busy.count().catch(() => 0)) === 0) break; await page.waitForTimeout(500); }
   await page.waitForTimeout(300);
+}
+
+/** Ringkasan halaman: path, judul utama (h1), dan isi baris tabel — untuk mendeteksi perpindahan halaman / refresh data. */
+async function pageState(page) {
+  return page.evaluate(() => {
+    const vis = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const h = [...document.querySelectorAll('main h1, h1, [role="heading"][aria-level="1"]')].find(vis);
+    const rows = [...document.querySelectorAll('tbody tr, [role="row"]')].filter(r => vis(r) && !r.querySelector('th, [role="columnheader"]'));
+    return {
+      path: location.pathname + location.hash,
+      heading: h ? h.innerText.replace(/\s+/g, ' ').trim().slice(0, 120) : '',
+      rows: rows.length,
+      sig: rows.slice(0, 25).map(r => r.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)).join('\n'),
+    };
+  }).catch(() => ({ path: '', heading: '', rows: 0, sig: '' }));
+}
+
+/** Tunggu halaman benar-benar berpindah (path atau judul h1 berubah) lalu stabil. false bila tetap di halaman awal. */
+async function waitForPageChange(page, before, timeoutMs = 8000) {
+  const t0 = Date.now();
+  let moved = false;
+  while (Date.now() - t0 < timeoutMs) {
+    await page.waitForTimeout(250);
+    const s = await pageState(page);
+    if (s.path !== before.path || (s.heading && s.heading !== before.heading)) { moved = true; break; }
+  }
+  if (!moved) return false;
+  await waitForUiIdle(page);
+  // SPA bisa dialihkan balik (mis. redirect default setelah login): cek ulang setelah idle.
+  const fin = await pageState(page);
+  return fin.path !== before.path || (!!fin.heading && fin.heading !== before.heading);
+}
+
+/**
+ * Setelah aksi yang memicu fetch (pilih filter / ketik pencarian): tunggu isi tabel BERUBAH (debounce + request),
+ * lalu idle & stabil. Mengembalikan true bila tabel berubah, false bila tetap sama dalam batas waktu.
+ */
+async function waitForDataRefresh(page, before, timeoutMs = 8000) {
+  // Halaman tanpa tabel (mis. form): tidak ada data untuk ditunggu -> cukup idle. null = tidak berlaku.
+  if (!before.rows && (await page.locator('table:visible, [role="table"]:visible, [role="grid"]:visible').count().catch(() => 0)) === 0) {
+    await waitForUiIdle(page); return null;
+  }
+  const t0 = Date.now();
+  let changed = false;
+  while (Date.now() - t0 < timeoutMs) {
+    await page.waitForTimeout(300);
+    const s = await pageState(page);
+    if (s.sig !== before.sig || s.rows !== before.rows || s.path !== before.path) { changed = true; break; }
+  }
+  await waitForUiIdle(page);
+  // Stabil = dua pembacaan berturut sama dan bukan baris kosong/skeleton.
+  let prev = await pageState(page);
+  for (let i = 0; i < 15; i++) {
+    await page.waitForTimeout(400);
+    const cur = await pageState(page);
+    const skeleton = cur.rows > 0 && cur.sig.replace(/\s/g, '') === '';
+    if (cur.sig === prev.sig && cur.rows === prev.rows && !skeleton) break;
+    prev = cur;
+  }
+  return changed;
+}
+
+/** Opsi dropdown: hanya di popup/listbox, BUKAN di sidebar/nav. Persis lebih dulu, lalu kecocokan sebagian (dicatat). */
+async function findOption(page, optName) {
+  const exact = page.getByRole('option', { name: optName, exact: true });
+  const ne = Math.min(await exact.count().catch(() => 0), 10);
+  for (let i = 0; i < ne; i++) if (await exact.nth(i).isVisible().catch(() => false)) return { loc: exact.nth(i), text: optName, partial: false };
+  const cands = page.locator('[role="option"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="listbox"] li, .ant-select-item-option, label, li, span, div').filter({ hasText: optName });
+  const n = Math.min(await cands.count().catch(() => 0), 120);
+  let best = null; let bestLen = Infinity; let bestText = '';
+  for (let i = 0; i < n; i++) {
+    const el = cands.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const inNav = await el.evaluate(e => !!e.closest('nav, aside, header, [role="navigation"], table, [role="table"], [role="grid"]')).catch(() => true);
+    if (inNav) continue;
+    const t = ((await el.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    const score = t.toLowerCase() === optName.toLowerCase() ? -1 : t.length;
+    if (score < bestLen) { best = el; bestLen = score; bestText = t; }
+  }
+  return best ? { loc: best, text: bestText, partial: bestText.toLowerCase() !== optName.toLowerCase() } : null;
+}
+
+/** Daftar teks opsi yang sedang terlihat (untuk catatan "opsi tidak ditemukan"). */
+async function visibleOptionTexts(page) {
+  const t = await page.locator('[role="option"]:visible, [role="menuitemcheckbox"]:visible, [role="menuitemradio"]:visible, .ant-select-item-option:visible').allInnerTexts().catch(() => []);
+  if (t.length) return t.map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 20);
+  // Dropdown custom tanpa role: label checkbox/radio yang terlihat di luar tabel & sidebar
+  return page.evaluate(() => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    return [...document.querySelectorAll('input[type="checkbox"], input[type="radio"], [role="checkbox"], [role="radio"]')]
+      .filter(i => !i.closest('nav, aside, table, [role="table"], [role="grid"]'))
+      .map(i => (i.closest('label, li, [role="option"]') || i.parentElement))
+      .filter(el => el && vis(el)).map(el => el.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 20);
+  }).catch(() => []);
 }
 
 /** Teks sel per kolom tabel (header = nama kolom). null bila kolom tidak ditemukan. */
@@ -684,6 +781,10 @@ async function executeUniversalSuite(testcaseMdPath) {
     let mutationSkipReason = '';
     let stopRun = false;
     const capturedInputs = [];
+    let lastBefore = null;      // pageState sebelum aksi pemicu fetch terakhir (filter/cari)
+    let lastRefresh = null;     // true/false: tabel berubah setelah aksi itu
+    let dropdownOpen = false;   // dropdown masih terbuka setelah pilih opsi
+    const runnerNotes = [];     // catatan transparansi runner (kecocokan sebagian, tabel tidak berubah, dsb.)
     const failShot = async (suffix) => {
       const sName = `${tc.id}_${suffix}.png`;
       await page.screenshot({ path: path.join(runDir, sName) }).catch(() => {});
@@ -741,8 +842,12 @@ async function executeUniversalSuite(testcaseMdPath) {
       }
       // Pattern 0b: tunggu loading / tekan Enter
       if (/^(tekan\s+(tombol\s+)?enter|tunggu)\b/i.test(stepText.trim())) {
+        const before = lastBefore || await pageState(page);
         if (/enter/i.test(stepText)) await page.keyboard.press('Enter').catch(() => {});
-        await waitForUiIdle(page);
+        if (lastBefore || /enter/i.test(stepText)) {
+          const r = await waitForDataRefresh(page, before, 6000);
+          if (r !== null) { lastRefresh = r || !!lastRefresh; console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui.' : 'Isi tabel tidak berubah dalam batas waktu.'}`); }
+        } else await waitForUiIdle(page);
         continue;
       }
 
@@ -762,16 +867,56 @@ async function executeUniversalSuite(testcaseMdPath) {
         } else {
           const menuParts = targetMenu.split('>').map(p => p.trim()).filter(Boolean);
           console.log(`     [NAV] Navigasi hierarki menu: ${menuParts.join(' -> ')}`);
-          let missing = null;
-          for (const part of menuParts) {
-            const menuLoc = await findMenuItem(page, part);
-            if (menuLoc) {
-              await menuLoc.click({ timeout: 5000 }).catch(() => { missing = part; });
-              await page.waitForTimeout(1500);
-            } else missing = part;
-            if (missing) break;
-          }
+          await waitForUiIdle(page); // jangan klik saat SPA masih memuat/mengalihkan halaman awal
+          const navBefore = await pageState(page);
+          const isActive = loc => loc.evaluate(el => {
+            const a = el.closest('a, [role="menuitem"], [role="link"], [role="treeitem"], [role="tab"], li') || el;
+            return a.getAttribute('aria-current') === 'page' || a.getAttribute('aria-selected') === 'true';
+          }).catch(() => false);
+          let missing = null; let leafWasActive = false;
+          const clickPath = async (parts) => {
+            for (let pi = 0; pi < parts.length; pi++) {
+              const part = parts[pi];
+              const menuLoc = await findMenuItem(page, part);
+              if (!menuLoc) return part;
+              if (pi === parts.length - 1) leafWasActive = await isActive(menuLoc);
+              let err = null;
+              await menuLoc.click({ timeout: 5000 }).catch(e => { err = e; });
+              if (err) return part;
+              await page.waitForTimeout(pi === parts.length - 1 ? 300 : 900); // tunggu submenu terbuka penuh
+            }
+            return null;
+          };
+          missing = await clickPath(menuParts);
           if (missing) { await fail(`Menu "${missing}" tidak ditemukan/tidak bisa diklik (navigasi ${menuParts.join(' > ')}). Cek locator (script) atau perubahan UI (product).`, 'menu_not_found'); break; }
+          // Verifikasi halaman tujuan BENAR-BENAR terbuka (path/judul berubah) sebelum langkah berikutnya.
+          let landed = await waitForPageChange(page, navBefore, 8000);
+          if (!landed && !leafWasActive) {
+            console.log(`     [NAV RETRY] Halaman belum berpindah setelah klik menu — mencoba sekali lagi.`);
+            await waitForUiIdle(page);
+            const leaf = await findMenuItem(page, menuParts[menuParts.length - 1]);
+            if (!leaf) missing = menuParts[menuParts.length - 1];
+            else { await leaf.click({ timeout: 5000 }).catch(() => {}); landed = await waitForPageChange(page, navBefore, 8000); }
+          }
+          const fin = await pageState(page);
+          if (!landed && !leafWasActive) {
+            // Mungkin memang sudah di halaman tujuan (URL awal = halaman tujuan, tanpa aria-current):
+            // terima HANYA bila elemen yang dirujuk langkah berikutnya (teks dalam kutip) terlihat.
+            const nextStep = String(steps[sIdx + 1] || '');
+            // hanya kutipan pertama (nama field/dropdown/tombol), bukan nilai yang akan diketik
+            const anchors = [...nextStep.matchAll(/["“]([^"”]{2,80})["”]/g)].map(m => m[1].trim()).slice(0, 1);
+            for (const a of anchors) {
+              const seen = await page.getByPlaceholder(a).first().isVisible().catch(() => false) ||
+                           await page.getByText(a, { exact: true }).first().isVisible().catch(() => false);
+              if (seen) { leafWasActive = true; console.log(`     [NAV] Halaman tidak berpindah, tetapi elemen "${a}" dari langkah berikutnya terlihat — dianggap sudah di halaman tujuan.`); break; }
+            }
+          }
+          if (!landed && !leafWasActive) {
+            blockedNote = `Navigasi ${menuParts.join(' > ')} tidak memindahkan halaman (masih di ${fin.path.split('?')[0]}${fin.heading ? ` — "${fin.heading}"` : ''}) setelah 2 percobaan. Langkah berikutnya TIDAK dijalankan agar TC tidak diuji di halaman yang salah.`;
+            await failShot('nav_not_landed');
+            break;
+          }
+          console.log(`     [NAV OK] ${fin.path.split('?')[0]}${fin.heading ? ` — judul "${fin.heading}"` : ''}${landed ? '' : ' (sudah di halaman tujuan)'}`);
         }
         continue;
       }
@@ -804,15 +949,22 @@ async function executeUniversalSuite(testcaseMdPath) {
       if (optPick) {
         const optName = optPick[2];
         if (optPick[1]) {
-          const searchBox = page.locator('[role="listbox"] input:visible, [role="dialog"] input[type="search"]:visible, .ant-select-dropdown input:visible, input[aria-autocomplete]:visible').first();
+          const searchBox = page.locator('[role="listbox"] input:visible, [role="dialog"] input[type="search"]:visible, .ant-select-dropdown input:visible, input[aria-autocomplete]:visible, input[placeholder*="search option" i]:visible, input[placeholder*="cari opsi" i]:visible').first();
           if (await searchBox.count() > 0) { await searchBox.fill(optName).catch(() => {}); await page.waitForTimeout(800); }
         }
-        let opt = page.getByRole('option', { name: optName, exact: true }).first();
-        if (await opt.count() === 0 || !(await opt.isVisible().catch(() => false))) opt = page.locator(`[role="option"]:visible`).filter({ hasText: optName }).first();
-        if (await opt.count() === 0) opt = await findMenuItem(page, optName) || page.locator('[data-none-qa]');
-        if (await opt.count() === 0) { await fail(`DEFECT / MISSING OPTION: Opsi "${optName}" tidak ditemukan pada dropdown yang terbuka.`, 'missing_option'); await page.keyboard.press('Escape').catch(() => {}); break; }
-        try { await opt.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
-        if (/tunggu|loading|selesai/i.test(stepText)) await waitForUiIdle(page); else await page.waitForTimeout(1000);
+        const found = await findOption(page, optName);
+        if (!found) {
+          const avail = await visibleOptionTexts(page);
+          await fail(`MISSING OPTION: Opsi "${optName}" tidak ada di dropdown yang terbuka. ${avail.length ? `Opsi yang tersedia: ${avail.map(v => `"${v}"`).join(', ')}.` : 'Daftar opsi tidak terbaca otomatis — lihat screenshot.'} Konfirmasi ke PRD/PO: nama opsi di TC berbeda dari UI (TC perlu disesuaikan) atau opsi memang hilang (defect).`, 'missing_option');
+          await page.keyboard.press('Escape').catch(() => {}); break;
+        }
+        if (found.partial) { runnerNotes.push(`opsi "${optName}" dipilih lewat kecocokan sebagian: "${found.text}"`); console.log(`     [OPTION] "${optName}" -> "${found.text}" (kecocokan sebagian)`); }
+        const before = await pageState(page);
+        try { await found.loc.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
+        dropdownOpen = true; lastBefore = before;
+        // Selalu tunggu tabel diperbarui (debounce + request), bukan jeda tetap.
+        lastRefresh = await waitForDataRefresh(page, before, 8000);
+        if (lastRefresh !== null) console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui setelah memilih opsi.' : 'Isi tabel tidak berubah dalam 8 dtk setelah memilih opsi.'}`);
         continue;
       }
 
@@ -829,11 +981,15 @@ async function executeUniversalSuite(testcaseMdPath) {
           if ((await optionLoc.count().catch(() => 0)) === 0) optionLoc = page.locator(`[role="option"]:has-text("${optionName}"), [role="menuitem"]:has-text("${optionName}"), li:has-text("${optionName}")`).last();
           if ((await optionLoc.count().catch(() => 0)) === 0) optionLoc = page.getByText(optionName, { exact: true }).last();
           if ((await optionLoc.count().catch(() => 0)) === 0) {
-            await fail(`DEFECT / MISSING OPTION: Opsi "${optionName}" tidak ditemukan pada dropdown "${dropdownName}".`, 'missing_option');
+            const avail = await visibleOptionTexts(page);
+            await fail(`MISSING OPTION: Opsi "${optionName}" tidak ada di dropdown "${dropdownName}". ${avail.length ? `Opsi yang tersedia: ${avail.map(v => `"${v}"`).join(', ')}.` : 'Daftar opsi tidak terbaca otomatis — lihat screenshot.'} Konfirmasi ke PRD/PO: TC perlu disesuaikan atau opsi memang hilang (defect).`, 'missing_option');
             await page.keyboard.press('Escape').catch(() => {});
             break;
           }
-          try { await optionLoc.click({ timeout: 4000 }); await page.waitForTimeout(2000); } catch (e) { await fail(`Opsi "${optionName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
+          const before = await pageState(page);
+          try { await optionLoc.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optionName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
+          dropdownOpen = true; lastBefore = before;
+          lastRefresh = await waitForDataRefresh(page, before, 8000);
         }
         continue;
       }
@@ -846,10 +1002,13 @@ async function executeUniversalSuite(testcaseMdPath) {
         const inp = await findInput(page, inputHint);
         if (!inp) { await fail(`Field "${inputHint}" tidak ditemukan.`, 'field_not_found'); break; }
         try {
+          const before = await pageState(page);
           await inp.fill(valToFill);
           capturedInputs.push({ field: inputHint, value: valToFill });
           if (/tekan\s*enter/i.test(stepText)) await inp.press('Enter');
-          await page.waitForTimeout(2000);
+          lastBefore = before;
+          lastRefresh = await waitForDataRefresh(page, before, 6000); // debounce pencarian + request
+          if (lastRefresh !== null) console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui setelah input.' : 'Isi tabel tidak berubah dalam 6 dtk setelah input.'}`);
         } catch (e) { await fail(`Input error pada "${inputHint}": ${e.message.split('\n')[0]}`); break; }
         continue;
       }
@@ -868,6 +1027,18 @@ async function executeUniversalSuite(testcaseMdPath) {
       blockedNote = `Langkah ${sIdx + 1} tidak dikenali runner CLI: "${stepText.slice(0, 120)}". Jalankan TC ini lewat MCP browser-qa-guard (plan) atau tulis ulang langkah (mis. Klik tombol "X" / Pada field "Y", masukkan "Z" / Akses menu A > B).`;
       await failShot('step_unrecognized');
       break;
+    }
+
+    // Tutup dropdown yang masih terbuka sebelum verifikasi (sebagian filter baru ter-apply saat dropdown ditutup,
+    // dan dropdown terbuka menutupi tabel di screenshot evidence). Klik judul halaman (area netral), fallback Escape.
+    if (dropdownOpen && scenarioPassed && !blockedNote && !isMutationSkipped) {
+      const before = await pageState(page);
+      const h1 = page.locator('main h1:visible, h1:visible').first();
+      const neutral = (await h1.count().catch(() => 0)) > 0 && !(await h1.evaluate(e => !!e.closest('a, button, [role="button"], [role="link"]')).catch(() => true));
+      if (neutral) await h1.click({ timeout: 3000 }).catch(() => page.keyboard.press('Escape').catch(() => {}));
+      else await page.keyboard.press('Escape').catch(() => {});
+      const r = await waitForDataRefresh(page, before, 3000);
+      if (r) lastRefresh = true;
     }
 
     // ---- Verifikasi Expected [UI] (teks teramati dalam tanda kutip) ----
@@ -979,6 +1150,10 @@ async function executeUniversalSuite(testcaseMdPath) {
     else if (unverifiedLines.length) { status = 'PASSED (LOW CONFIDENCE)'; notes = `${verified} assertion teks lulus; ${unverifiedLines.length} baris expected tanpa teks teramati belum diverifikasi: ${unverifiedLines.map(l => l.slice(0, 60)).join(' | ')}`; }
     else { status = 'PASSED'; notes = `${verified} assertion teks Expected [UI] lulus.`; }
     if (expectNotes.length) notes += ` ${expectNotes.join(' ')}`;
+    if (status === 'FAILED' && /^Expected tidak/.test(failureNote) && lastRefresh === false) {
+      notes += ' [Catatan runner: isi tabel TIDAK berubah setelah filter/pencarian diterapkan — kemungkinan filter tidak ter-apply atau respons lambat. Cek screenshot sebelum melapor sebagai defect.]';
+    }
+    if (runnerNotes.length) notes += ` [Runner: ${runnerNotes.join('; ')}]`;
 
     const tcResultItem = {
       id: tc.id,
