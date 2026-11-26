@@ -117,6 +117,118 @@ function parseTestcaseFile(filePath) {
 // Backward-compatible alias
 const parseMarkdownTestcase = parseTestcaseFile;
 
+// 3b. Pola langkah & expected (dipakai runner DAN preflight --lint, supaya keduanya tidak menyimpang)
+const STEP_RE = {
+  precondLogin: /^(user|pengguna)\s+(telah|sudah)\s+login\b/i,
+  wait: /^(tekan\s+(tombol\s+)?enter|tunggu)\b/i,
+  nav: /(?:akses\s*menu|navigasi(?:\s*ke)?|buka\s*halaman|berada\s+di\s+halaman)\s*(.+?)\.?\s*$/i,
+  checkbox: /(?:tekan|klik|centang)\s*(?:box\s*)?(?:checklist|checkbox)(?:\s*pada\s*([^\.]+))?/i,
+  ddOpen: /^(?:klik|tekan|buka)\s+(?:dropdown|combobox|select|pilihan)\s*(?:filter\s*)?["“']([^"”']+)["”']\.?\s*$/i,
+  optPick: /^(cari\s+dan\s+)?pilih\s+opsi\b[^"“']*["“']([^"”']+)["”']/i,
+  dropdown: /(?:dropdown|pilih)\s*(?:filter)?\s*["']([^"']+)["']\s*(?:dan\s*pilih\s*opsi\s*["']([^"']+)["']|.*?pilih\s*opsi\s*["']([^"']+)["'])/i,
+  input: /(?:input|field|pencarian|masukkan)\s*["']?([^"']*)["']?,\s*(?:masukkan|ketik|input)\s*(?:kata\s*kunci|nomor|string)?\s*["']([^"']+)["']/i,
+  click: /(?:klik|tekan)\s*(?:tombol|button|link)?\s*["“']([^"”']+)["”']/i,
+  // Label tanpa kutip ("Tekan tombol Aksi Massal" / "Tekan opsi Aktifkan"): dicocokkan PERSIS ke teks tombol/opsi.
+  clickBare: /^(?:klik|tekan|pilih)\s+(?:tombol|button|link|opsi|menu)\s+([^"“”'.]{2,60}?)\s*\.?$/i,
+};
+const NAV_PREFIX_RE = /^(?:akses\s*menu|navigasi|buka\s*halaman)\b/i;
+
+/** Nama pola runner untuk satu langkah, atau null bila tidak dikenali (-> BLOCKED saat run). */
+function classifyStep(text) {
+  const t = String(text || '').trim();
+  if (STEP_RE.precondLogin.test(t)) return 'precondition_login';
+  if (STEP_RE.wait.test(t)) return 'wait';
+  if (STEP_RE.nav.test(t)) return 'navigation';
+  if (STEP_RE.checkbox.test(t)) return 'checkbox';
+  if (STEP_RE.ddOpen.test(t)) return 'dropdown_open';
+  if (STEP_RE.optPick.test(t)) return 'option_pick';
+  if (STEP_RE.dropdown.test(t)) return 'dropdown_select';
+  if (STEP_RE.input.test(t)) return 'input';
+  if (STEP_RE.click.test(t)) return 'click';
+  if (STEP_RE.clickBare.test(t)) return 'click_unquoted';
+  return null;
+}
+
+const EXP_RE = {
+  loading: /(indikator\s+loading|loading|skeleton|spinner|memuat\s+data)/i,
+  refreshed: /(jumlah|total)\s+(data|baris|hasil)[^"“]*?(ter-?update|terupdate|berubah|diperbarui|sesuai\s+hasil)/i,
+  othersHidden: /\b(lain|lainnya)\b[^"“]*?(tidak|tak)\s+(ditampilkan|tampil|muncul)/i,
+  contains: /(mengandung|memuat|berisi|contain|keyword|kata\s*kunci|case[-\s]?insensitive)/i,
+};
+
+/** Jenis verifikasi untuk satu baris Expected. 'unverifiable' -> PASSED (LOW CONFIDENCE). */
+function classifyExpected(line) {
+  const l = String(line || '');
+  if (/^\[(API|DB|LOG|NETWORK|DATABASE)[^\]]*\]/i.test(l)) return 'non_ui';
+  const quoted = /["“”][^"“”]{1,120}["“”]/.test(l);
+  if (/^(jika|apabila|bila|kalau|if)\b/i.test(l)) return /(tidak\s+ada|belum\s+tersedia|kosong|empty|tidak\s+ditemukan)/i.test(l) && quoted ? 'conditional_empty' : 'unverifiable';
+  if (quoted && /selain\s+["“]/i.test(l)) return 'except';
+  if (quoted && /kolom\s+["“]/i.test(l)) return 'column';
+  if (quoted) return 'text';
+  if (EXP_RE.othersHidden.test(l)) return 'others_hidden';
+  if (EXP_RE.refreshed.test(l)) return 'observed_refresh';
+  if (EXP_RE.loading.test(l)) return 'observed_loading';
+  return 'unverifiable';
+}
+
+/** Saran kategori kegagalan untuk reviewer (product/script/environment/data) + alasan singkat. */
+function suggestCategory(note, refreshed, selConfirmed = null) {
+  const n = String(note || '');
+  if (/^MISSING OPTION/.test(n)) return { suggested_category: 'product', suggestion: 'Opsi di TC tidak ada di UI: bila PRD memang menyebut opsi ini -> product; bila hanya beda penamaan -> perbaiki TC (status jadi bukan defect).' };
+  if (/tidak terpilih|tidak bisa dipilih|tidak ditemukan\/tidak bisa diklik|tidak ditemukan\.?$/.test(n) && !/^Expected/.test(n)) return { suggested_category: 'script', suggestion: 'Elemen/locator tidak cocok — cek screenshot sebelum dianggap defect.' };
+  if (/^Expected/.test(n) && refreshed === false && selConfirmed === true) return { suggested_category: 'product', suggestion: 'Opsi filter terverifikasi terpilih tetapi isi tabel tidak berubah — kemungkinan filter tidak bekerja (cek screenshot & network).' };
+  if (/^Expected/.test(n) && refreshed === false) return { suggested_category: 'script', suggestion: 'Isi tabel tidak berubah setelah filter — pastikan filter benar-benar diterapkan (cek screenshot) sebelum dianggap defect.' };
+  if (/^Expected/.test(n)) return { suggested_category: 'product', suggestion: 'Data teramati tidak sesuai Expected setelah filter diterapkan — cek screenshot & nilai contoh.' };
+  return {};
+}
+
+/** Preflight: prediksi hasil per TC sebelum browser dibuka (langkah tak dikenali, mutasi, expected tak terverifikasi). */
+function lintTestcases(testcases, POLICY, env = null) {
+  // Akun per role (hanya NAMA variabel yang dicek, nilai kredensial tidak dibaca/ditampilkan)
+  const hasAccount = role => !env || !role || Object.keys(env).some(k => new RegExp(`^USER_${String(role).replace(/[^\w]/g, '').toUpperCase()}(_|$)`).test(k));
+  return testcases.map(tc => {
+    const steps = (tc.steps || []).map((st, i) => {
+      const text = String(st);
+      const kind = classifyStep(text);
+      const marker = /\[MUTATION(?::([a-z_]+))?\]/i.exec(text);
+      const hit = POLICY ? POLICY.classify(text.replace(/\[MUTATION[^\]]*\]/gi, '')) : null;
+      const mutation = marker ? (marker[1] || 'create') : (hit && !NAV_PREFIX_RE.test(text.trim()) ? hit.category : null);
+      const warn = [];
+      if (!kind && /^(data|terdapat|ada|tersedia|sudah\s+ada)\b/i.test(text.trim())) warn.push('pernyataan precondition data — pindahkan ke bagian Precondition atau ubah jadi aksi (mis. Pada input "X", masukkan "Y")');
+      else if (!kind) warn.push('pola tidak dikenali runner CLI');
+      if (kind === 'click_unquoted') warn.push('label tanpa tanda kutip — disarankan Klik tombol "Label"');
+      if (kind === 'checkbox' && !/(pertama|semua|select\s*all|baris|data)/i.test(text)) warn.push('checkbox tanpa target jelas (baris/semua)');
+      return { n: i + 1, text: text.slice(0, 140), kind, mutation, warn };
+    });
+    const lines = String(tc.expected || '').split('\n').map(l => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+    const expected = lines.map(l => ({ line: l.slice(0, 140), kind: classifyExpected(l) }));
+    const unrecognized = steps.filter(s => !s.kind);
+    const muts = steps.filter(s => s.mutation);
+    const uiExp = expected.filter(e => e.kind !== 'non_ui');
+    let forecast = 'RUNNABLE';
+    if (!hasAccount(tc.role)) forecast = `BLOCKED (akun role ${tc.role} belum ada di profil)`;
+    else if (unrecognized.length) forecast = 'BLOCKED';
+    else if (muts.length) forecast = 'PARTIAL (mutasi; safe mode berhenti sebelum aksi)';
+    else if (!uiExp.length || uiExp.every(e => e.kind === 'unverifiable')) forecast = 'PARTIAL (expected tak teramati)';
+    else if (uiExp.some(e => e.kind === 'unverifiable')) forecast = 'LOW CONFIDENCE bila lolos';
+    return { id: tc.id, title: tc.title, role: tc.role || null, forecast, steps, expected };
+  });
+}
+
+function printLint(lint) {
+  console.log(`\n\x1b[34m=== PREFLIGHT TESTCASE (tanpa browser) ===\x1b[0m`);
+  for (const t of lint) {
+    const col = /^RUNNABLE/.test(t.forecast) ? '\x1b[32m' : /^BLOCKED/.test(t.forecast) ? '\x1b[31m' : '\x1b[33m';
+    console.log(`${col}${t.id}\x1b[0m [${t.role || '-'}] -> ${t.forecast}`);
+    for (const s of t.steps) {
+      if (!s.kind || s.mutation || s.warn.length) console.log(`   langkah ${s.n}: ${s.kind || 'TIDAK DIKENALI'}${s.mutation ? ` [MUTASI:${s.mutation}]` : ''}${s.warn.length ? ` — ${s.warn.join('; ')}` : ''} | "${s.text.slice(0, 70)}"`);
+    }
+    for (const e of t.expected) if (e.kind === 'unverifiable') console.log(`   expected tak terverifikasi otomatis: "${e.line.slice(0, 80)}" (tulis teks teramati dalam kutip / kolom "C" … "V")`);
+  }
+  const by = lint.reduce((a, t) => { const k = t.forecast.split(' ')[0]; a[k] = (a[k] || 0) + 1; return a; }, {});
+  console.log(`Ringkasan preflight: ${Object.entries(by).map(([k, v]) => `${k} ${v}`).join(', ')}\n`);
+}
+
 // 4. Smart Locator Resolvers
 async function findInput(page, term) {
   const cleanTerm = term.replace(/["']/g, '').trim();
@@ -147,8 +259,23 @@ async function findInput(page, term) {
   return null;
 }
 
-async function findButtonOrClickable(page, term) {
+async function findButtonOrClickable(page, term, { exactOnly = false } = {}) {
   const cleanTerm = term.replace(/["']/g, '').trim();
+  // Nama persis lebih dulu: "Aktifkan" tidak boleh mengenai "Nonaktifkan".
+  for (const r of ['button', 'menuitem', 'link', 'option', 'tab']) {
+    const l = page.getByRole(r, { name: cleanTerm, exact: true });
+    const n = Math.min(await l.count().catch(() => 0), 10);
+    for (let i = 0; i < n; i++) if (await l.nth(i).isVisible().catch(() => false)) return l.nth(i);
+  }
+  const ex = page.getByText(cleanTerm, { exact: true });
+  const ne = Math.min(await ex.count().catch(() => 0), 10);
+  for (let i = 0; i < ne; i++) {
+    const el = ex.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const ok = await el.evaluate(e => !e.closest('table, [role="table"], [role="grid"]') || !!e.closest('button, a, [role="button"], [role="menuitem"]')).catch(() => false);
+    if (ok) return el;
+  }
+  if (exactOnly) return null;
   const selectors = [
     `button:has-text("${cleanTerm}")`,
     `[role="button"]:has-text("${cleanTerm}")`,
@@ -269,7 +396,78 @@ async function findOption(page, optName) {
     const score = t.toLowerCase() === optName.toLowerCase() ? -1 : t.length;
     if (score < bestLen) { best = el; bestLen = score; bestText = t; }
   }
-  return best ? { loc: best, text: bestText, partial: bestText.toLowerCase() !== optName.toLowerCase() } : null;
+  // Pegang node-nya (bukan indeks nth) agar klik tidak meleset ke elemen lain bila daftar opsi dirender ulang.
+  const handle = best ? await best.elementHandle().catch(() => null) : null;
+  return best ? { loc: handle || best, text: bestText, partial: bestText.toLowerCase() !== optName.toLowerCase() } : null;
+}
+
+const BUSY_CSS = '[aria-busy="true"], .spinner, .loading, [class*="skeleton"], [class*="spinner"], .ant-spin-spinning, #nprogress, [class*="loader" i], [role="progressbar"]';
+/** Pasang pengamat: catat bila indikator loading MUNCUL setelah titik ini (untuk Expected "indikator loading ..."). */
+async function armLoadingProbe(page) {
+  await page.evaluate((css) => {
+    try { if (window.__qaProbe) window.__qaProbe.disconnect(); } catch (e) { /* abaikan */ }
+    window.__qaLoadSeen = false;
+    const hit = n => n && n.nodeType === 1 && (n.matches(css) || !!n.querySelector(css));
+    window.__qaProbe = new MutationObserver(ms => {
+      for (const m of ms) {
+        if (m.type === 'attributes' && hit(m.target)) { window.__qaLoadSeen = true; return; }
+        for (const n of m.addedNodes || []) if (hit(n)) { window.__qaLoadSeen = true; return; }
+      }
+    });
+    window.__qaProbe.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'aria-busy'] });
+  }, BUSY_CSS).catch(() => {});
+}
+async function readLoadingProbe(page) {
+  return page.evaluate(() => { const v = !!window.__qaLoadSeen; try { window.__qaProbe && window.__qaProbe.disconnect(); } catch (e) { /* abaikan */ } return v; }).catch(() => false);
+}
+
+/** Status terpilih sebuah opsi di popup: true/false, atau null bila tidak bisa dipastikan (popup tertutup / tanpa penanda). */
+async function optionSelectedState(page, optName) {
+  return page.evaluate((name) => {
+    const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const n = norm(name);
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const boxSel = 'input[type="checkbox"], input[type="radio"], [role="checkbox"], [role="radio"]';
+    const textEls = [...document.querySelectorAll('body *')].filter(el => vis(el) && !el.closest('nav, aside, table, [role="table"], [role="grid"]')
+      && norm(el.innerText).includes(n) && norm(el.innerText).length <= n.length + 40);
+    textEls.sort((a, b) => norm(a.innerText).length - norm(b.innerText).length);
+    for (const t of textEls.slice(0, 5)) {
+      let row = t;
+      for (let i = 0; i < 5 && row; i++, row = row.parentElement) {
+        const own = row.getAttribute && (row.getAttribute('aria-selected') ?? row.getAttribute('aria-checked'));
+        if (own != null) return own === 'true';
+        const boxes = row.querySelectorAll ? row.querySelectorAll(boxSel) : [];
+        if (boxes.length === 1) { const b = boxes[0]; return !!(b.checked || b.getAttribute('aria-checked') === 'true' || b.getAttribute('data-state') === 'checked'); }
+        if (boxes.length > 1) break;
+      }
+    }
+    return null;
+  }, optName).catch(() => null);
+}
+/** Klik checkbox/radio di baris opsi (dipakai bila klik teks opsi tidak membuatnya terpilih). */
+async function clickOptionBox(page, optName) {
+  const ok = await page.evaluate((name) => {
+    const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const n = norm(name);
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    document.querySelectorAll('[data-qa-optbox]').forEach(e => e.removeAttribute('data-qa-optbox'));
+    const textEls = [...document.querySelectorAll('body *')].filter(el => vis(el) && !el.closest('nav, aside, table, [role="table"], [role="grid"]')
+      && norm(el.innerText).includes(n) && norm(el.innerText).length <= n.length + 40);
+    textEls.sort((a, b) => norm(a.innerText).length - norm(b.innerText).length);
+    for (const t of textEls.slice(0, 5)) {
+      let row = t;
+      for (let i = 0; i < 5 && row; i++, row = row.parentElement) {
+        const boxes = row.querySelectorAll ? row.querySelectorAll('input[type="checkbox"], input[type="radio"], [role="checkbox"], [role="radio"]') : [];
+        if (boxes.length === 1) { boxes[0].setAttribute('data-qa-optbox', '1'); return true; }
+        if (boxes.length > 1) break;
+      }
+    }
+    return false;
+  }, optName).catch(() => false);
+  if (!ok) return false;
+  await page.locator('[data-qa-optbox="1"]').first().click({ timeout: 3000, force: true }).catch(() => {});
+  await page.evaluate(() => document.querySelectorAll('[data-qa-optbox]').forEach(e => e.removeAttribute('data-qa-optbox'))).catch(() => {});
+  return true;
 }
 
 /** Daftar teks opsi yang sedang terlihat (untuk catatan "opsi tidak ditemukan"). */
@@ -423,6 +621,13 @@ async function executeUniversalSuite(testcaseMdPath) {
   const POLICY = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'policy.js'));
   const { DomainGuard } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'guards.js'));
   const { ApprovalBroker } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'approval.js'));
+  // Preflight testcase: prediksi langkah tak dikenali / mutasi / expected tak terverifikasi SEBELUM browser dibuka.
+  const LINT = lintTestcases(testcases, POLICY, env);
+  if (process.argv.includes('--lint')) {
+    printLint(LINT);
+    console.log('Mode --lint: tidak ada browser/run yang dijalankan. Perbaiki TC yang BLOCKED/LOW CONFIDENCE, lalu jalankan tanpa --lint.');
+    return { lint: LINT };
+  }
   const DOMAIN = new DomainGuard(env);
   const BROKER = new ApprovalBroker(env);
   const RUN_TAG = `${(env.QA_DATA_TAG_PREFIX || 'QAAUTO').replace(/[^\w-]/g, '')}-${new Date().toISOString().slice(2, 16).replace(/[-T:]/g, '')}`;
@@ -438,6 +643,8 @@ async function executeUniversalSuite(testcaseMdPath) {
   console.log(`Total Cases : ${testcases.length}`);
   console.log(`Run ID      : ${runId}`);
   console.log(`Evidence Dir: ${runDir}\n`);
+  try { fs.writeFileSync(path.join(runDir, 'preflight.json'), JSON.stringify(LINT, null, 2)); } catch (e) { /* abaikan */ }
+  printLint(LINT);
 
   // Gate 2: Target URL Resolution (Agnostic Environment Discovery)
   console.log(`\x1b[34m=== GATE 2: TARGET URL & ENVIRONMENT RESOLUTION ===\x1b[0m`);
@@ -512,6 +719,7 @@ async function executeUniversalSuite(testcaseMdPath) {
   }
 
   let browser;
+  let launchedByRunner = false; // tutup Chrome di akhir HANYA bila runner yang membukanya (sesi login user tidak dibuang)
   try {
     // 1. Periksa apakah browser sudah terbuka sebelumnya
     const isAlreadyOpen = await checkCDPAlive();
@@ -525,6 +733,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     } else {
       // Browser belum terbuka: luncurkan Chrome otomatis dengan target URL (jika ada)
       await ensureBrowserOpen(targetBaseUrl);
+      launchedByRunner = true;
     }
 
     // 2. Hubungkan client Playwright melalui CDP (port 9222)
@@ -785,6 +994,9 @@ async function executeUniversalSuite(testcaseMdPath) {
     let lastRefresh = null;     // true/false: tabel berubah setelah aksi itu
     let dropdownOpen = false;   // dropdown masih terbuka setelah pilih opsi
     const runnerNotes = [];     // catatan transparansi runner (kecocokan sebagian, tabel tidak berubah, dsb.)
+    let loadingSeen = false;    // indikator loading teramati muncul setelah aksi filter/cari
+    let lastFilter = null;      // { value, kind: 'option'|'input' } nilai filter/pencarian terakhir
+    let selConfirmed = null;    // opsi filter terakhir terverifikasi terpilih (true/false/null)
     const failShot = async (suffix) => {
       const sName = `${tc.id}_${suffix}.png`;
       await page.screenshot({ path: path.join(runDir, sName) }).catch(() => {});
@@ -805,7 +1017,7 @@ async function executeUniversalSuite(testcaseMdPath) {
       const mutationMode = POLICY.MODES.includes(cliMode) ? cliMode : legacyAllow ? 'full' : 'safe';
       const markerMut = /\[MUTATION(?::([a-z_]+))?\]/i.exec(stepText);
       const hit = POLICY.classify(stepText.replace(/\[MUTATION[^\]]*\]/gi, ''));
-      const isNavStep = /^(?:akses\s*menu|navigasi|buka\s*halaman)\b/i.test(stepText.trim());
+      const isNavStep = NAV_PREFIX_RE.test(stepText.trim());
       let category = markerMut ? (markerMut[1] || (hit && hit.category) || 'create') : (hit && !isNavStep ? hit.category : null);
       if (category && hit && hit.category === 'session_end' && !markerMut) category = 'session_end';
       if (category) {
@@ -835,24 +1047,25 @@ async function executeUniversalSuite(testcaseMdPath) {
       }
 
       // Pattern 0a: pernyataan precondition login (dipenuhi gate login runner)
-      if (/^(user|pengguna)\s+(telah|sudah)\s+login\b/i.test(stepText.trim())) {
+      if (STEP_RE.precondLogin.test(stepText.trim())) {
         if (!currentActiveRole) { blockedNote = `Langkah ${sIdx + 1} mensyaratkan sudah login, tetapi tidak ada sesi login role yang terverifikasi.`; await failShot('precondition_login'); break; }
         console.log(`     [PRECONDITION] Sudah login sebagai ${currentActiveRole} (diverifikasi gate login).`);
         continue;
       }
       // Pattern 0b: tunggu loading / tekan Enter
-      if (/^(tekan\s+(tombol\s+)?enter|tunggu)\b/i.test(stepText.trim())) {
+      if (STEP_RE.wait.test(stepText.trim())) {
         const before = lastBefore || await pageState(page);
-        if (/enter/i.test(stepText)) await page.keyboard.press('Enter').catch(() => {});
+        if (/enter/i.test(stepText)) { await armLoadingProbe(page); await page.keyboard.press('Enter').catch(() => {}); }
         if (lastBefore || /enter/i.test(stepText)) {
           const r = await waitForDataRefresh(page, before, 6000);
+          if (/enter/i.test(stepText) && await readLoadingProbe(page)) loadingSeen = true;
           if (r !== null) { lastRefresh = r || !!lastRefresh; console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui.' : 'Isi tabel tidak berubah dalam batas waktu.'}`); }
         } else await waitForUiIdle(page);
         continue;
       }
 
       // Pattern 1: Navigation
-      const navMatch = stepText.match(/(?:akses\s*menu|navigasi(?:\s*ke)?|buka\s*halaman|berada\s+di\s+halaman)\s*(.+?)\.?\s*$/i);
+      const navMatch = stepText.match(STEP_RE.nav);
       if (navMatch) {
         const targetMenu = navMatch[1].trim().replace(/^(?:navigasi|menu)\s+/i, '').replace(/^["'`]|["'`]$/g, '');
         if (targetMenu.startsWith('/') || /^https?:\/\//i.test(targetMenu)) {
@@ -922,16 +1135,21 @@ async function executeUniversalSuite(testcaseMdPath) {
       }
 
       // Pattern 2: Checkbox / Checklist
-      const checkMatch = stepText.match(/(?:tekan|klik|centang)\s*(?:box\s*)?(?:checklist|checkbox)(?:\s*pada\s*([^\.]+))?/i);
+      const checkMatch = stepText.match(STEP_RE.checkbox);
       if (checkMatch) {
-        const chk = page.locator('input[type="checkbox"]:visible, [role="checkbox"]:visible, .ant-checkbox-input').first();
+        // Target eksplisit: "data/baris pertama" = checkbox baris pertama tabel (BUKAN checkbox header "pilih semua").
+        const wantAll = /(semua|select\s*all|seluruh)/i.test(stepText);
+        const rowSel = 'tbody tr input[type="checkbox"]:visible, [role="row"]:not(:has([role="columnheader"])) [role="checkbox"]:visible, tbody tr .ant-checkbox-input';
+        const headSel = 'thead input[type="checkbox"]:visible, [role="columnheader"] [role="checkbox"]:visible, thead .ant-checkbox-input';
+        let chk = page.locator(wantAll ? headSel : rowSel).first();
+        if (await chk.count() === 0) chk = page.locator('input[type="checkbox"]:visible, [role="checkbox"]:visible, .ant-checkbox-input').first();
         if (await chk.count() === 0) { await fail('Checkbox tidak ditemukan pada halaman.', 'checkbox_not_found'); break; }
         try { await chk.click({ timeout: 5000 }); await page.waitForTimeout(1000); } catch (e) { await fail(`Checkbox tidak bisa diklik: ${e.message.split('\n')[0]}`); break; }
         continue;
       }
 
       // Pattern 2b: buka dropdown / combobox filter ("Klik dropdown filter "X"")
-      const ddOpen = stepText.match(/^(?:klik|tekan|buka)\s+(?:dropdown|combobox|select|pilihan)\s*(?:filter\s*)?["“']([^"”']+)["”']\.?\s*$/i);
+      const ddOpen = stepText.match(STEP_RE.ddOpen);
       if (ddOpen) {
         const name = ddOpen[1];
         const cands = [page.locator(`[role="combobox"]:has-text("${name}")`), page.locator(`[aria-haspopup]:has-text("${name}")`), page.locator(`input[placeholder*="${name}" i]`), page.locator(`button:has-text("${name}")`), page.getByText(name, { exact: true })];
@@ -945,12 +1163,17 @@ async function executeUniversalSuite(testcaseMdPath) {
         continue;
       }
       // Pattern 2c: pilih opsi dari dropdown yang terbuka ("Pilih opsi "Y"" / "Cari dan pilih opsi ... "Y"")
-      const optPick = stepText.match(/^(cari\s+dan\s+)?pilih\s+opsi\b[^"“']*["“']([^"”']+)["”']/i);
+      const optPick = stepText.match(STEP_RE.optPick);
       if (optPick) {
         const optName = optPick[2];
         if (optPick[1]) {
           const searchBox = page.locator('[role="listbox"] input:visible, [role="dialog"] input[type="search"]:visible, .ant-select-dropdown input:visible, input[aria-autocomplete]:visible, input[placeholder*="search option" i]:visible, input[placeholder*="cari opsi" i]:visible').first();
-          if (await searchBox.count() > 0) { await searchBox.fill(optName).catch(() => {}); await page.waitForTimeout(800); }
+          if (await searchBox.count() > 0) {
+            await searchBox.fill(optName).catch(() => {});
+            // Daftar opsi hasil pencarian bisa dimuat dari server / dirender ulang: tunggu sampai stabil.
+            let prev = null;
+            for (let i = 0; i < 12; i++) { await page.waitForTimeout(350); const cur = (await visibleOptionTexts(page)).join('|'); if (cur && cur === prev) break; prev = cur; }
+          }
         }
         const found = await findOption(page, optName);
         if (!found) {
@@ -960,16 +1183,30 @@ async function executeUniversalSuite(testcaseMdPath) {
         }
         if (found.partial) { runnerNotes.push(`opsi "${optName}" dipilih lewat kecocokan sebagian: "${found.text}"`); console.log(`     [OPTION] "${optName}" -> "${found.text}" (kecocokan sebagian)`); }
         const before = await pageState(page);
-        try { await found.loc.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
-        dropdownOpen = true; lastBefore = before;
+        await armLoadingProbe(page);
+        let clickErr = null;
+        await found.loc.click({ timeout: 4000 }).catch(e => { clickErr = e; });
+        await page.waitForTimeout(300);
+        // Verifikasi opsi BENAR-BENAR terpilih (checkbox/aria). Klik teks bisa tidak berefek (label ganda, node dirender ulang).
+        let sel = await optionSelectedState(page, optName);
+        if (clickErr || sel === false) {
+          console.log(`     [OPTION RETRY] Opsi "${optName}" belum terpilih setelah klik teks — klik checkbox di barisnya.`);
+          if (await clickOptionBox(page, optName)) { await page.waitForTimeout(300); sel = await optionSelectedState(page, optName); }
+        }
+        if (clickErr && sel !== true) { await fail(`Opsi "${optName}" tidak bisa dipilih: ${clickErr.message.split('\n')[0]}`); break; }
+        if (sel === false) { await fail(`Opsi "${optName}" sudah diklik tetapi tidak terpilih (checkbox tetap kosong). Cek screenshot: kendala locator (script) atau komponen tidak merespons (product).`, 'option_not_selected'); break; }
+        if (sel === null) runnerNotes.push(`status terpilih opsi "${optName}" tidak bisa dipastikan otomatis`);
+        selConfirmed = sel;
+        dropdownOpen = true; lastBefore = before; lastFilter = { value: optName, kind: 'option' };
         // Selalu tunggu tabel diperbarui (debounce + request), bukan jeda tetap.
         lastRefresh = await waitForDataRefresh(page, before, 8000);
+        if (await readLoadingProbe(page)) loadingSeen = true;
         if (lastRefresh !== null) console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui setelah memilih opsi.' : 'Isi tabel tidak berubah dalam 8 dtk setelah memilih opsi.'}`);
         continue;
       }
 
       // Pattern 3: Select Dropdown
-      const dropdownMatch = stepText.match(/(?:dropdown|pilih)\s*(?:filter)?\s*["']([^"']+)["']\s*(?:dan\s*pilih\s*opsi\s*["']([^"']+)["']|.*?pilih\s*opsi\s*["']([^"']+)["'])/i);
+      const dropdownMatch = stepText.match(STEP_RE.dropdown);
       if (dropdownMatch) {
         const dropdownName = dropdownMatch[1] || 'dropdown';
         const optionName = dropdownMatch[2] || dropdownMatch[3];
@@ -987,15 +1224,19 @@ async function executeUniversalSuite(testcaseMdPath) {
             break;
           }
           const before = await pageState(page);
+          await armLoadingProbe(page);
           try { await optionLoc.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optionName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
-          dropdownOpen = true; lastBefore = before;
+          await page.waitForTimeout(300);
+          if ((await optionSelectedState(page, optionName)) === false && await clickOptionBox(page, optionName)) await page.waitForTimeout(300);
+          dropdownOpen = true; lastBefore = before; lastFilter = { value: optionName, kind: 'option' };
           lastRefresh = await waitForDataRefresh(page, before, 8000);
+          if (await readLoadingProbe(page)) loadingSeen = true;
         }
         continue;
       }
 
       // Pattern 4: Input / Fill
-      const inputMatch = stepText.match(/(?:input|field|pencarian|masukkan)\s*["']?([^"']*)["']?,\s*(?:masukkan|ketik|input)\s*(?:kata\s*kunci|nomor|string)?\s*["']([^"']+)["']/i);
+      const inputMatch = stepText.match(STEP_RE.input);
       if (inputMatch) {
         const inputHint = (inputMatch[1] || '').trim() || 'pencarian';
         const valToFill = inputMatch[2];
@@ -1003,21 +1244,23 @@ async function executeUniversalSuite(testcaseMdPath) {
         if (!inp) { await fail(`Field "${inputHint}" tidak ditemukan.`, 'field_not_found'); break; }
         try {
           const before = await pageState(page);
+          await armLoadingProbe(page);
           await inp.fill(valToFill);
           capturedInputs.push({ field: inputHint, value: valToFill });
           if (/tekan\s*enter/i.test(stepText)) await inp.press('Enter');
-          lastBefore = before;
+          lastBefore = before; lastFilter = { value: valToFill, kind: 'input' };
           lastRefresh = await waitForDataRefresh(page, before, 6000); // debounce pencarian + request
+          if (await readLoadingProbe(page)) loadingSeen = true;
           if (lastRefresh !== null) console.log(`     [WAIT] ${lastRefresh ? 'Data tabel diperbarui setelah input.' : 'Isi tabel tidak berubah dalam 6 dtk setelah input.'}`);
         } catch (e) { await fail(`Input error pada "${inputHint}": ${e.message.split('\n')[0]}`); break; }
         continue;
       }
 
       // Pattern 5: Click Button
-      const clickMatch = stepText.match(/(?:klik|tekan)\s*(?:tombol|button|link)?\s*["']([^"']+)["']/i);
+      const clickMatch = stepText.match(STEP_RE.click) || stepText.match(STEP_RE.clickBare);
       if (clickMatch) {
-        const btnText = clickMatch[1];
-        const btn = await findButtonOrClickable(page, btnText);
+        const btnText = clickMatch[1].trim();
+        const btn = await findButtonOrClickable(page, btnText, { exactOnly: !STEP_RE.click.test(stepText) });
         if (!btn) { await fail(`Tombol/link "${btnText}" tidak ditemukan.`, 'button_not_found'); break; }
         try { await btn.click({ timeout: 5000 }); await page.waitForTimeout(2000); } catch (e) { await fail(`Klik "${btnText}" gagal: ${e.message.split('\n')[0]}`); break; }
         continue;
@@ -1047,7 +1290,23 @@ async function executeUniversalSuite(testcaseMdPath) {
     if (scenarioPassed && !blockedNote && !isMutationSkipped) {
       for (const line of uiLines) {
         const quotes = [...line.matchAll(/["“”]([^"“”]{1,120})["“”]/g)].map(m => ({ q: m[1].trim(), idx: m.index, end: m.index + m[0].length }));
-        if (!quotes.length) { unverifiedLines.push(line); continue; }
+        if (!quotes.length) {
+          // Expected tanpa teks teramati yang tetap bisa dibuktikan dari observasi runner
+          const k = classifyExpected(line);
+          if (k === 'observed_loading' && loadingSeen) { verified++; expectNotes.push('indikator loading teramati muncul lalu selesai'); continue; }
+          if (k === 'observed_refresh' && lastRefresh === true) { verified++; expectNotes.push('isi tabel berubah setelah filter/pencarian'); continue; }
+          if (k === 'others_hidden' && lastFilter) {
+            const rows = await page.evaluate(() => [...document.querySelectorAll('tbody tr, [role="row"]')].filter(r => r.offsetParent !== null && !r.querySelector('th, [role="columnheader"]')).map(r => r.innerText.replace(/\s+/g, ' '))).catch(() => []);
+            if (!rows.length) { unverifiedLines.push(`${line} (tabel kosong)`); continue; }
+            const v = lastFilter.value;
+            const ok = r => lastFilter.kind === 'input' ? r.toLowerCase().includes(v.toLowerCase())
+              : new RegExp(`(^|[^\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu').test(r);
+            const bad = rows.filter(r => !ok(r));
+            if (bad.length) { await fail(`Expected tidak terpenuhi: ${bad.length} dari ${rows.length} baris tidak terkait filter "${v}" (contoh: "${bad[0].slice(0, 60)}").`, 'expected_failed'); break; }
+            verified++; expectNotes.push(`baris lain: ${rows.length} baris terkait "${v}"`); continue;
+          }
+          unverifiedLines.push(line); continue;
+        }
         const lineNeg = /^(tidak|tak)\s+(ada|boleh|menampilkan|muncul)\b|^no\s/i.test(line) || /\btidak\s+ada\s+data\b/i.test(line);
         const rowTexts = async () => page.evaluate(() => [...document.querySelectorAll('tbody tr, [role="row"]')].filter(r => r.offsetParent !== null && !r.querySelector('th, [role="columnheader"]')).map(r => r.innerText)).catch(() => []);
         const wordRe = v => new RegExp(`(^|[^\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu');
@@ -1083,7 +1342,12 @@ async function executeUniversalSuite(testcaseMdPath) {
             if (cells === null) { await fail(`Expected tidak bisa dicek: kolom "${colName}" tidak ditemukan di tabel.`, 'expected_failed'); break; }
             if (!cells.length) { unverifiedLines.push(`${line} (tabel kosong)`); continue; }
             const esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const has = c => vals.some(v => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(v)}($|[^\\p{L}\\p{N}])`, 'iu').test(c)); // kata utuh: "Active" ≠ "Inactive" 
+            // "mengandung/memuat/keyword" = substring (pencarian: "abcx" mengandung "abc");
+            // selain itu nilai utuh (status/enum: "Active" ≠ "Inactive").
+            const substr = EXP_RE.contains.test(line);
+            const normC = c => c.replace(/\s+/g, ' ');
+            const has = c => vals.some(v => substr ? normC(c).toLowerCase().includes(v.toLowerCase())
+              : new RegExp(`(^|[^\\p{L}\\p{N}])${esc(v)}($|[^\\p{L}\\p{N}])`, 'iu').test(normC(c)));
             const all = /\b(seluruh|semua|hanya|setiap)\b/i.test(line);
             if (lineNeg) {
               const bad = cells.filter(has);
@@ -1092,7 +1356,7 @@ async function executeUniversalSuite(testcaseMdPath) {
               const bad = cells.filter(c => !has(c));
               if (bad.length) { await fail(`Expected tidak terpenuhi: ${bad.length} dari ${cells.length} baris kolom "${colName}" tidak memuat ${vals.map(v => `"${v}"`).join('/')} (contoh: "${bad[0].slice(0, 40)}").`, 'expected_failed'); break; }
             } else if (!cells.some(has)) { await fail(`Expected tidak terpenuhi: tidak ada baris kolom "${colName}" yang memuat ${vals.map(v => `"${v}"`).join('/')}.`, 'expected_failed'); break; }
-            verified++; expectNotes.push(`kolom "${colName}": ${cells.length} baris dicek`);
+            verified++; expectNotes.push(`kolom "${colName}": ${cells.length} baris dicek (${substr ? 'mengandung' : 'nilai utuh'})`);
             continue;
           }
         }
@@ -1151,15 +1415,20 @@ async function executeUniversalSuite(testcaseMdPath) {
     else { status = 'PASSED'; notes = `${verified} assertion teks Expected [UI] lulus.`; }
     if (expectNotes.length) notes += ` ${expectNotes.join(' ')}`;
     if (status === 'FAILED' && /^Expected tidak/.test(failureNote) && lastRefresh === false) {
-      notes += ' [Catatan runner: isi tabel TIDAK berubah setelah filter/pencarian diterapkan — kemungkinan filter tidak ter-apply atau respons lambat. Cek screenshot sebelum melapor sebagai defect.]';
+      notes += selConfirmed === true
+        ? ' [Catatan runner: opsi terverifikasi terpilih, tetapi isi tabel TIDAK berubah — indikasi filter tidak bekerja.]'
+        : ' [Catatan runner: isi tabel TIDAK berubah setelah filter/pencarian diterapkan — kemungkinan filter tidak ter-apply atau respons lambat. Cek screenshot sebelum melapor sebagai defect.]';
     }
     if (runnerNotes.length) notes += ` [Runner: ${runnerNotes.join('; ')}]`;
+    if (status === 'FAILED') { const sg = suggestCategory(failureNote, lastRefresh, selConfirmed); if (sg.suggested_category) notes += ` [Saran reviewer: ${sg.suggested_category} — ${sg.suggestion}]`; }
 
     const tcResultItem = {
       id: tc.id,
       title: tc.title,
       priority: tc.priority || null,
       failure_category: status === 'FAILED' ? null : status === 'BLOCKED' ? 'script' : undefined, // FAILED diisi reviewer (M5)
+      // Saran untuk reviewer (TIDAK dipakai verdict; FAILED tetap dianggap product sampai direview)
+      ...(status === 'FAILED' ? suggestCategory(failureNote, lastRefresh, selConfirmed) : {}),
       action: steps.length ? steps[steps.length - 1] : tc.title,
       status: status,
       notes: notes
@@ -1248,6 +1517,9 @@ async function executeUniversalSuite(testcaseMdPath) {
       failed: failedCount,
       partial: partialCount,
       skipped: skippedCount,
+      passed_low: VERDICT.counts.passed_low,
+      blocked: VERDICT.counts.blocked,
+      not_in_scope: VERDICT.counts.not_in_scope,
       exploratory: charterExecuted
     },
     // Verdict dari modul tunggal (standar status-verdict-evidence §3); DRAFT sampai direview user (D7)
@@ -1290,6 +1562,14 @@ async function executeUniversalSuite(testcaseMdPath) {
     QA_ENV.registerRun(PROJECT_ROOT, RUN_LOC, { run_id: runId, path: runDir, status: 'completed', finished_at: new Date().toISOString(), verdict: reportPayload.release_recommendation, summary: reportPayload.summary, report: path.relative(PROJECT_ROOT, docxOutputPath) });
   } catch (e) { console.error(`[WARN] runs/index.json belum diperbarui: ${e.message}`); }
 
+  const toReview = results.filter(r => /^(FAILED|PASSED \(LOW|PARTIAL|BLOCKED)/.test(r.status)).length;
+  if (toReview) {
+    const relRun = path.relative(PROJECT_ROOT, runDir);
+    console.log(`\x1b[36m[NEXT] Verdict masih DRAFT. ${toReview} TC perlu direview (FAILED/LOW/PARTIAL/BLOCKED):\x1b[0m`);
+    console.log(`\x1b[36m       npm run qa:review -- ${relRun} --init   -> isi review.json (lihat "hint" saran runner + screenshot)\x1b[0m`);
+    console.log(`\x1b[36m       npm run qa:review -- ${relRun}          -> hitung ulang verdict & laporan final\x1b[0m\n`);
+  }
+
   if (partialCount > 0) {
     console.log(`\x1b[36m======================================================================\x1b[0m`);
     console.log(`\x1b[36m💡 OPSIONAL - VALIDASI DATABASE LANJUTAN:\x1b[0m`);
@@ -1311,9 +1591,10 @@ async function executeUniversalSuite(testcaseMdPath) {
   } finally {
     console.log(`\n\x1b[33m=== CLEANUP: MENUTUP BROWSER OTOMATIS ===\x1b[0m`);
     if (browser) {
-      await browser.close().catch(() => {});
+      await browser.close().catch(() => {}); // connectOverCDP: hanya memutus koneksi Playwright
     }
-    await closeBrowser();
+    if (launchedByRunner || process.argv.includes('--close-browser')) await closeBrowser();
+    else console.log('[BROWSER] Chrome QA dibuka sebelum run -> dibiarkan terbuka (pakai --close-browser untuk menutup).');
   }
 }
 
@@ -1338,6 +1619,8 @@ Options:
   --mutation-mode=<m>    safe | ask | full | full_external (default safe; selain safe tiap langkah mutasi minta persetujuan dialog)
   --allow-mutation       Legacy: sama dengan --mutation-mode=full (CREATE/EDIT/DELETE; finansial tetap diblokir)
   --allow-destructive    Alias dari --allow-mutation
+  --lint                 Preflight TC saja (tanpa browser): langkah tak dikenali, mutasi, expected tak terverifikasi
+  --close-browser        Tutup Chrome QA di akhir walau sudah terbuka sebelum run (default: hanya bila dibuka runner)
   --help, -h             Menampilkan panduan ini
 `);
     process.exit(0);

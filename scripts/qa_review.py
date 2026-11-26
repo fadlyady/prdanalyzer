@@ -44,8 +44,14 @@ def main():
     if '--init' in sys.argv:
         if os.path.exists(rv):
             sys.exit('review.json sudah ada; edit file itu.')
-        need = [{'id': s['id'], 'status': s.get('status'), 'failure_category': s.get('failure_category') or '',
-                 'reason': ''} for s in items if str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED'))]
+        need = []
+        for s in items:
+            if not str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED')):
+                continue
+            c = {'id': s['id'], 'status': s.get('status'), 'failure_category': s.get('failure_category') or '', 'reason': ''}
+            if s.get('suggested_category'):  # saran runner — reviewer tetap memutuskan (tidak terisi otomatis)
+                c['hint'] = f"saran runner: {s['suggested_category']} — {s.get('suggestion', '')}"
+            need.append(c)
         tmpl = {'reviewer': '', 'reviewed_at': '', 'corrections': need, 'decision': None, 'decision_reason': '', 'notes': ''}
         if data.get('run_validity') == 'INVALID':
             tmpl['acknowledge_violations'] = False

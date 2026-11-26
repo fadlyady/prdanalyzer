@@ -147,17 +147,25 @@ def create_report(data_json_path, output_docx_path):
     failed = summary.get("failed", 0)
     partial = summary.get("partial", 0)
     skipped = summary.get("skipped", 0)
+    # Laporan lama tanpa field ini -> hitung dari daftar TC agar Total = jumlah semua kolom
+    all_items = [it for v in (data.get("roles") or {}).values() for it in (v or [])]
+    passed_low = summary.get("passed_low")
+    if passed_low is None:
+        passed_low = sum(1 for it in all_items if str(it.get("status", "")).upper().startswith("PASSED (LOW"))
+    blocked = summary.get("blocked")
+    if blocked is None:
+        blocked = sum(1 for it in all_items if str(it.get("status", "")).upper().startswith("BLOCKED"))
     exploratory = summary.get("exploratory")
     if exploratory is None:
         exploratory = sum(1 for e in (data.get("exploratory_scenarios") or []) if (e.get("verdict") or NOT_RUN) != NOT_RUN)
 
     pass_rate = round((passed / total * 100), 1) if total > 0 else 0.0
 
-    score_table = doc.add_table(rows=2, cols=6)
+    score_table = doc.add_table(rows=2, cols=8)
     score_table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    headers = ["Total Planned", "Passed", "Failed", "Partial Test", "Skipped", "Exploratory"]
-    bgs = ["E2E8F0", "DCFCE7", "FEE2E2", "FEF9C3", "F1F5F9", "F3E8FF"]
-    fg_colors = ["0F172A", "166534", "991B1B", "854D0E", "475569", "6B21A8"]
+    headers = ["Total Planned", "Passed", "Low Confidence", "Failed", "Partial Test", "Blocked", "Skipped", "Exploratory"]
+    bgs = ["E2E8F0", "DCFCE7", "ECFCCB", "FEE2E2", "FEF9C3", "FFEDD5", "F1F5F9", "F3E8FF"]
+    fg_colors = ["0F172A", "166534", "3F6212", "991B1B", "854D0E", "9A3412", "475569", "6B21A8"]
 
     for i, h in enumerate(headers):
         cell = score_table.rows[0].cells[i]
@@ -170,7 +178,7 @@ def create_report(data_json_path, output_docx_path):
         r.font.size = Pt(9)
         r.font.bold = True
 
-    vals = [str(total), str(passed), str(failed), str(partial), str(skipped), str(exploratory)]
+    vals = [str(total), str(passed), str(passed_low), str(failed), str(partial), str(blocked), str(skipped), str(exploratory)]
     for i, v in enumerate(vals):
         cell = score_table.rows[1].cells[i]
         set_cell_margins(cell, 120, 120, 100, 100)
