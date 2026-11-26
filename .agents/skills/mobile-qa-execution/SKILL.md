@@ -124,9 +124,12 @@ Field plan tambahan: `targets` (coba beberapa target berurutan — wajib untuk U
 │  - ACTIVE SESSION MISMATCH: status ALREADY_LOGGED_IN_OR_UNKNOWN -> TANYA: │
 │    (A) qa_reset_session lalu login role skenario, (B) lanjut sesi aktif.  │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ GATE 4  MUTATION POLICY (safe | full | full_external)                    │
-│  - .env QA_MUTATION_MODE diset -> JANGAN tanya ulang; tampilkan banner   │
-│    mutationPolicy (qa_init_app). Belum diset -> tanya sekali (Fase 3).   │
+│ GATE 4  MUTATION POLICY (safe | ask | full | full_external)              │
+│  - Run SELALU mulai safe. Naik ke ask/full/full_external lewat           │
+│    qa_set_mutation_permission -> dialog persetujuan di komputer user     │
+│    (AI tidak bisa menyetujui; tanpa dialog/timeout = ditolak, tetap safe)│
+│  - ask: setiap aksi mutasi ditanyakan dulu (setujui sekali / semua di TC │
+│    ini / tolak / hentikan). .env QA_MUTATION_MAX = batas atas.           │
 │  - safe: mutasi diblokir server -> PARTIAL TEST WITH REASON + screenshot.│
 │  - full: create/update/delete/ubah status nyata di staging.              │
 │  - full_external: full + kirim/balas/broadcast HANYA bila penerima di    │
@@ -183,10 +186,11 @@ Setelah package diketahui (Fase 2 `qa_init_app`), baca UI knowledge package ters
 ### Fase 3 — Kredensial, izin mutasi, precondition (Gate 3, 4, 5)
 1. `qa_list_available_roles` → resolusi role per TC (Gate 3). Role kosong → tanya user.
 2. Mode mutasi (Gate 4):
-   - `.secrets/<ALIAS>.env` berisi `QA_MUTATION_MODE` → **jangan bertanya**; tampilkan `mutationPolicy` dari `qa_init_app` (mode, `dataTag`, aturan aktif) sebagai banner.
-   - Belum diset → tanyakan sekali:
-     > *"Mode mutasi untuk run ini? (A) **full** — create/update/delete nyata di staging (update/delete hanya data ber-TAG); (B) **full_external** — full + kirim/balas/broadcast hanya ke penerima di `QA_TEST_RECIPIENT_ALLOWLIST`; (C) **safe** — read-only."*
-     lalu `qa_set_mutation_permission {mode}` (plan runner: `"mutationMode"`).
+   - Run selalu mulai **safe**. Tanyakan user mode yang diinginkan:
+     > *"Mode mutasi untuk run ini? (A) **ask** — mutasi boleh, tetapi setiap aksi mutasi saya tanyakan dulu lewat dialog; (B) **full** — create/update/delete nyata di staging tanpa ditanya per aksi (update/delete hanya data ber-TAG); (C) **full_external** — full + kirim/balas/broadcast hanya ke `QA_TEST_RECIPIENT_ALLOWLIST`; (D) **safe** — read-only."*
+     lalu `qa_set_mutation_permission {mode}` (plan runner: `"mutationMode"`). Menaikkan mode memunculkan **dialog persetujuan di komputer user** — persetujuan di chat tidak cukup. Respons `APPROVAL_REJECTED` → lanjut safe dan sampaikan ke user.
+   - Mode ask: `qa_execute_action` mutasi menunggu dialog; respons `PARTIAL TEST WITH REASON` (ditolak) atau `STOPPED_BY_USER` (hentikan run → TC sisa BLOCKED).
+   - `mutationType: "navigation"` tidak lagi menurunkan kategori create di mobile.
    - Simpan `dataTag` dari respons: semua data yang dibuat WAJIB memuat TAG (`{{TAG}}` pada value `type`, `${TAG}` di plan). Edit/hapus hanya pada data ber-TAG (elemen/baris memuat TAG, atau ≤6 langkah setelah membuka data ber-TAG).
 3. Tampilkan precondition per TC dan minta konfirmasi kesiapan data (Gate 5).
 

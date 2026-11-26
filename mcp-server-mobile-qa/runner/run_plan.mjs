@@ -146,11 +146,13 @@ async function runStep(s, tcId, idx) {
   if (s.do) {
     const tgt0 = await resolveTarget(s.target); if (tgt0) delete tgt0._near;
     const r = await call('qa_execute_action', { action: s.do, target: tgt0, value: sub(s.value), direction: s.direction, isMutation: s.isMutation, mutationType: s.mutationType, settleMs: s.settleMs, tcId, step: `s${idx}` });
+    if (r.status === 'STOPPED_BY_USER') { STOP_BY_USER = true; return { ok: true, partial: r.reason, detail: `${s.do} -> STOPPED_BY_USER: ${r.reason}` }; }
     if (/PARTIAL/.test(r.status || '')) return { ok: true, partial: r.reason, detail: `${s.do} -> ${r.status}: ${r.reason}` };
     return { ok: r.status === 'DONE', conf: r.confidence, guard: r.guard, toasts: r.seenToasts, detail: `${s.do} ${s.target ? JSON.stringify(s.target) : s.value || ''} -> ${r.status}${r.tier ? ` [${r.tier}/${r.confidence}]` : ''}${r.foreground && r.foreground !== out.init?.app?.package ? ` fg=${r.foreground}` : ''}${r.seenToasts?.length ? ' toast=' + r.seenToasts.join('|') : ''}${r.error ? ' ' + r.error : ''}${r.guard ? ' | ' + r.guard : ''}` };
   }
   return { ok: false, detail: 'step tidak dikenal' };
 }
+let STOP_BY_USER = false; // user memilih "Hentikan run" di dialog persetujuan
 async function runCase(tc, kind) {
   const res = { id: tc.id, title: tc.title, priority: tc.priority || null, failure_category: tc.failure_category || null, steps: [], status: null, notes: [] };
   if (tc.skip) { res.status = 'SKIP WITH REASON'; res.notes.push(tc.skip); log(`\n### ${tc.id} — SKIP: ${tc.skip}`); return res; }
@@ -160,6 +162,7 @@ async function runCase(tc, kind) {
   if (tc.record) await call('qa_screen_recording', { action: 'start', tcId: tc.id });
   let failed = false, partial = [], low = false, softFail = [], guards = []; const setupLow = []; let lastSetupLowIdx = -1, verifiedAfterSetup = false;
   for (const [i, s] of (tc.steps || []).entries()) {
+    if (STOP_BY_USER) break;
     let r; try { r = await runStep(s, tc.id, i + 1); } catch (e) { r = { ok: false, detail: `ERROR ${e.message}` }; }
     if (s.expectNoGuard && r.guard) { r.ok = false; r.detail += ' [EXPECTATION: aksi ini tidak boleh membuat app keluar]'; }
     const mark = r.ok ? (r.partial ? 'PART' : 'ok  ') : (s.soft ? 'SOFT' : 'FAIL');
@@ -207,6 +210,7 @@ try {
   runDir = path.join(ROOT, out.init.runDir); runDirGlobal = runDir; log(`READY ${out.init.app.package} ${out.init.app.versionName} | run: ${out.init.runDir}`);
   out.policy = await call('qa_set_mutation_permission', { mode: plan.mutationMode || (plan.allowMutation ? 'full' : 'safe'), dataTag: cliArg('tag') || plan.dataTag });
   if (out.policy.status === 'ERROR') throw new Error('mutation policy: ' + out.policy.error);
+  if (out.policy.status === 'APPROVAL_REJECTED') log(`MUTATION MODE ${out.policy.requestedMode} TIDAK DISETUJUI (${out.policy.reason}) -> run berjalan SAFE, langkah mutasi menjadi PARTIAL.`);
   if (!cliArg('tag') && out.policy.dataTag) vars.TAG = out.policy.dataTag; out.tag = vars.TAG;
   log(`MUTATION MODE ${out.policy.mode} | TAG ${vars.TAG} | ${out.policy.notice}`);
   for (const f of plan.supportFiles || []) { const r = await call('qa_push_support_file', { fileName: f }); log(`PUSH ${f}: ${r.status || r.error}`); }
@@ -226,7 +230,8 @@ try {
       if (a < (c.retries || 0)) log(`  ↻ ${c.id} gagal — diulang (percobaan ${a + 2})`);
     }
   };
-  for (const tc of plan.testcases) { if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } out.testcases.push(await runCase(tc, 'tc')); }
+  for (const tc of plan.testcases) { if (STOP_BY_USER) break; if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } out.testcases.push(await runCase(tc, 'tc')); }
+  if (STOP_BY_USER) throw new Error('Run dihentikan user di dialog persetujuan.');
 } catch (e) { out.error = e.message; log('ERROR', e.message); }
 finally {
   if (out.init?.status === 'READY' && (plan.teardown || []).length && out.policy && out.policy.mode !== 'safe' && !process.argv.includes('--skip-teardown')) {

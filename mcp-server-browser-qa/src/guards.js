@@ -27,20 +27,38 @@ export class MutationGuard extends MutationPolicy {
    */
   evaluateAction(actionType, selector = '', value = '', isMutationExplicit = false, el = {}, opts = {}) {
     const a = (actionType || '').toLowerCase();
-    const evaluated = ['click', 'press', 'dblclick', 'check', 'uncheck'];
+    const KEYS_DELETE = /^(delete|backspace)$/i;
+    // Aksi yang dievaluasi (celah lama: select, tombol Delete, switch, upload lolos di safe).
+    const evaluated = ['click', 'press', 'dblclick', 'check', 'uncheck', 'select', 'upload', 'keyboard'];
     if (!evaluated.includes(a) && !isMutationExplicit) return { blocked: false, destructive: false };
-    const elText = (el.text || '').length <= 60 ? (el.text || '') : '';
-    let text = `${selector} ${elText}`;
-    // press Enter di dalam form = submit
-    if (a === 'press') { const enter = /^(enter|numpadenter)$/i.test(value || 'Enter'); text = !enter ? '' : el.inForm ? `${text} submit` : text; }
+    const clickable = /^(button|a|input|summary)$/.test(el.tag || '') || /^(button|link|menuitem|switch|tab|option|checkbox)$/.test(el.role || '');
+    const raw = String(el.text || '');
+    // Teks panjang: tombol/link -> klasifikasi dari awal teks; elemen biasa (baris/kartu) -> abaikan (isi data).
+    const elText = raw.length <= 60 ? raw : clickable ? raw.slice(0, 80) : '';
+    const hint = String(el.hint || ''); // aria-label/title/data-testid/id/kelas ikon (tombol ikon tanpa teks)
+    let text = `${selector} ${elText} ${hint}`;
+    if (a === 'press' || a === 'keyboard') {
+      const key = value || 'Enter';
+      if (/^(enter|numpadenter)$/i.test(key)) text = el.inForm ? `${text} submit` : (a === 'keyboard' ? '' : text);
+      else if (KEYS_DELETE.test(key) && !el.editable) text = `${text} delete`; // Delete/Backspace di luar field = hapus
+      else text = '';
+    }
+    if (a === 'select') {
+      // Select di baris tabel/list = ubah data (mis. status baris); select di toolbar/filter = baca saja.
+      text = el.inRow ? `${value} aktifkan` : ''; // kategori dari nilai (mis. "hapus") atau state_change
+    }
+    if ((a === 'check' || a === 'uncheck') && !(el.role === 'switch' || /switch|toggle/i.test(hint))) text = ''; // centang baris = pilih, bukan mutasi
+    if ((a === 'check' || a === 'uncheck') && text) text = `${text} aktifkan`;
+    if (a === 'upload') text = `${text} tambah`;
     return this.evaluate({
       text, isMutation: isMutationExplicit, mutationType: opts.mutationType,
       contextText: `${el.text || ''} ${el.ctx || ''}`, screenText: opts.screenText || '',
       isNavigation: Boolean(el.isLink),
+      allowNavigationOverride: Boolean(opts.allowNavigationOverride),
+      approval: opts.approval || null,
     });
   }
 }
-
 const hostOf = u => { try { return new URL(u).hostname.toLowerCase(); } catch { return null; } };
 
 /**

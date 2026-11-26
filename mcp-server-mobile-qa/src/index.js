@@ -15,6 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOOLS } from './tools.js';
 import { MutationGuard, BuildGuard, CredentialVault } from './guards.js';
+import { ApprovalBroker, describeAction } from '../../mcp-server-browser-qa/src/approval.js';
 import { Device, listDevices, apkInfo, ensureAppium, appiumUp, sleep } from './device.js';
 import { MobileSession } from './session.js';
 import { screenType } from './ui-tree.js';
@@ -30,6 +31,8 @@ const DIRS = {
 const QA = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'qa-env.cjs'));
 const vault = new CredentialVault(ROOT);
 const mutationGuard = new MutationGuard(vault.readRawEnv());
+const broker = new ApprovalBroker(vault.readRawEnv());
+const approvedScopes = new Set(); // TC yang mutasinya sudah disetujui user (pilihan "semua mutasi TC ini")
 const S = { device: null, session: null, appium: null, run: null, app: null };
 
 const cfg = () => {
@@ -134,7 +137,7 @@ H.qa_init_app = async (a) => {
   QA.registerRun(ROOT, loc, { run_id: path.basename(dir), path: dir, executor: 'mobile-qa-guard', started_at: new Date().toISOString(), status: 'started' });
   Object.assign(S, { device: dev, session: sess, run: { dir, feature, ts }, app });
   mutationGuard.reload(vault.readRawEnv()); mutationGuard.setLedgerFile(path.join(dir, 'mutation_ledger.jsonl'));
-  if (mutationGuard.mode === 'safe' && mutationGuard.defaultMode) mutationGuard.setMode(mutationGuard.defaultMode, { actor: '.env QA_MUTATION_MODE' });
+  // Mode awal selalu safe; menaikkan mode hanya lewat qa_set_mutation_permission + persetujuan user (dialog).
   const meta = { device: info, app, apk: apk && { file: apk.file, versionCode: apk.versionCode }, appiumStartedByMcp: ap.started, runDir: rel(dir), startedAt: new Date().toISOString() };
   fs.writeFileSync(path.join(dir, 'run_meta.json'), JSON.stringify(meta, null, 2));
   logAction({ tool: 'init', ...meta });
@@ -144,9 +147,21 @@ H.qa_init_app = async (a) => {
 
 H.qa_list_available_roles = async () => out({ roles: vault.listAvailableRoles() });
 H.qa_set_mutation_permission = async ({ allow, mode, dataTag } = {}) => {
-  mutationGuard.reload(vault.readRawEnv());
-  if (!mode && typeof allow !== 'boolean') return out({ status: 'CURRENT_POLICY', ...mutationGuard.summary() });
-  const r = mutationGuard.setPermission(mode ? mode !== 'safe' : allow, { mode, tag: dataTag });
+  const env = vault.readRawEnv(); mutationGuard.reload(env); broker.reload(env);
+  if (!mode && typeof allow !== 'boolean') return out({ status: 'CURRENT_POLICY', ...mutationGuard.summary(), approvalChannel: broker.status() });
+  const target = mode || (allow ? 'full' : 'safe');
+  if (mutationGuard.needsApprovalFor(target)) {
+    // Menaikkan risiko: wajib persetujuan manusia (dialog di komputer user). AI tidak bisa menyetujui sendiri.
+    const dec = await broker.request({ kind: 'mode', title: 'Persetujuan mode mutasi (mobile)', options: ['approve', 'reject'],
+      lines: [`Agent meminta menaikkan mode mutasi: ${mutationGuard.mode} -> ${target}.`, `Batas atas .env: ${mutationGuard.maxMode}.`,
+        target === 'ask' ? 'ask: setiap aksi mutasi akan ditanyakan lagi sebelum dijalankan.' : `${target}: create/update/delete/ubah status dijalankan nyata di staging (update/delete hanya data ber-TAG; finansial tetap diblokir).`,
+        `Run: ${S.run ? S.run.feature : '-'}`] });
+    mutationGuard.record({ status: dec.approved ? 'APPROVED' : 'REJECTED', category: 'policy', target, channel: dec.channel, reason: dec.reason });
+    if (!dec.approved) return out({ status: 'APPROVAL_REJECTED', requestedMode: target, reason: dec.reason || 'Ditolak user.', channel: dec.channel, ...mutationGuard.summary() });
+  }
+  let r;
+  try { r = mutationGuard.setPermission(target !== 'safe', { mode: target, tag: dataTag, actor: 'user (dialog)' }); }
+  catch (e) { return fail(e.message, mutationGuard.summary()); }
   logAction({ tool: 'mutation_permission', mode: r.mode, dataTag: r.dataTag });
   mutationGuard.record({ status: 'POLICY', category: 'policy', target: r.mode });
   return out({ status: 'POLICY_UPDATED', ...r, ledgerFile: mutationGuard.ledgerFile ? rel(mutationGuard.ledgerFile) : null });
@@ -192,7 +207,18 @@ H.qa_execute_action = async (a) => {
   const tier = r.el.textOnly ? 'text-node' : r.tier;
   const contextText = [label, ...(el.allLabels || [])].join(' | ');
   const screenText = s.nodes.map(n => n.label).filter(Boolean).join(' | ');
-  const guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText });
+  let guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText });
+  if (guard.approvalRequired) {
+    const scoped = tcId && approvedScopes.has(tcId) && !guard.untagged;
+    const dec = scoped ? { approved: true, decision: 'approve_scope', channel: 'scope-tc', allowUntagged: false }
+      : await broker.request({ kind: 'action', title: `Persetujuan mutasi — ${tcId || 'tanpa TC'}`,
+        options: guard.untagged ? ['approve_untagged', 'reject', 'stop'] : ['approve', 'approve_scope', 'reject', 'stop'],
+        lines: describeAction({ tcId, step, action, category: guard.category, elementText: label || id, contextText, url: '', tag: mutationGuard.tag, untagged: guard.untagged, value }) });
+    mutationGuard.record({ status: dec.approved ? 'APPROVED' : 'REJECTED', category: guard.category, target: label.slice(0, 80) || id, tcId, step, decision: dec.decision, channel: dec.channel, reason: dec.reason });
+    if (dec.decision === 'approve_scope' && tcId && !scoped) approvedScopes.add(tcId);
+    if (dec.approved) guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText, approval: { granted: true, allowUntagged: dec.allowUntagged, channel: dec.channel } });
+    else guard = { ...guard, status: dec.decision === 'stop' ? 'STOPPED_BY_USER' : 'PARTIAL TEST WITH REASON', reason: dec.decision === 'stop' ? 'User menghentikan run di dialog persetujuan.' : `Mutasi tidak disetujui user (${dec.reason || dec.decision}).` };
+  }
   if (guard.blocked) {
     const ev = await snapPartial(tcId, step);
     logAction({ tool: 'action', action, label, id, tcId, step, status: guard.status, reason: guard.reason });

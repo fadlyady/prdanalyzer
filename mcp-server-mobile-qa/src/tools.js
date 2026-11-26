@@ -18,7 +18,7 @@ export const TOOLS = [
   }, ['featureName']),
   T('qa_list_available_roles', 'Gate 3: Daftar role kredensial di .env (username ter-masking, password tidak pernah ditampilkan) + flag ambiguitas per role.'),
   T('qa_set_mutation_permission', 'Gate 4: Mode mutasi. safe = read-only (mutasi -> PARTIAL TEST WITH REASON); full = CREATE/UPDATE/DELETE/perubahan status nyata di staging (update/delete hanya pada data ber-TAG); full_external = full + kirim/balas/broadcast hanya bila penerima di layar ada di QA_TEST_RECIPIENT_ALLOWLIST. Finansial & logout tanpa penanda selalu diblokir. Tanpa argumen = baca policy aktif. Default dari .env QA_MUTATION_MODE (atau safe). Mengembalikan dataTag yang WAJIB dipakai pada data yang dibuat ({{TAG}} pada value type).', {
-    mode: { type: 'string', enum: ['safe', 'full', 'full_external'] }, allow: { type: 'boolean', description: 'Legacy: true = full (atau QA_MUTATION_MODE), false = safe' }, dataTag: { type: 'string', description: 'Pakai TAG lama (rerun)' },
+    mode: { type: 'string', enum: ['safe', 'ask', 'full', 'full_external'], description: 'Menaikkan mode (ask/full/full_external) memunculkan dialog persetujuan di komputer user; tanpa persetujuan tetap safe. ask = setiap mutasi minta persetujuan.' }, allow: { type: 'boolean', description: 'Legacy: true = full, false = safe' }, dataTag: { type: 'string', description: 'Pakai TAG lama (rerun)' },
   }),
   T('qa_get_mutation_ledger', 'Gate 5: Ringkasan mutasi yang dijalankan/diblokir pada run ini (per kategori, data yang dibuat, mutation_ledger.jsonl) + petunjuk teardown data ber-TAG.'),
   T('qa_login_role', 'Gate 3: Melewati layar pre-login (izin pelacakan/onboarding) lalu login dengan kredensial .env. Password diketik langsung oleh server, tidak pernah dikirim ke AI. Status ALREADY_LOGGED_IN_OR_UNKNOWN = sesi aktif (picu Active Session Mismatch Gate).', {
@@ -30,7 +30,7 @@ export const TOOLS = [
     target, value: { type: 'string', description: 'Teks untuk type; ms untuk wait' }, settleMs: { type: 'number', description: 'Batas tunggu UI stabil setelah aksi (default 8000). Kecilkan untuk layar yang terus berubah (mis. video diputar).' },
     direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] }, percent: { type: 'number' },
     isMutation: { type: 'boolean', description: 'Tandai eksplisit bila langkah adalah CREATE/EDIT/DELETE/kirim' },
-    mutationType: { type: 'string', enum: ['create', 'update', 'delete', 'state_change', 'external', 'financial', 'session_end', 'navigation'], description: 'Kategori eksplisit. "navigation" hanya menurunkan kategori create (mis. tombol Tambah yang membuka form).' },
+    mutationType: { type: 'string', enum: ['create', 'update', 'delete', 'state_change', 'external', 'financial', 'session_end', 'navigation'], description: 'Kategori eksplisit (hanya bisa MENAIKKAN risiko). "navigation" tidak lagi menurunkan kategori create di mobile (bukan celah guard) — tombol Tambah yang membuka form tetap dihitung create.' },
     tcId: { type: 'string' }, step: { type: 'string' },
   }, ['action']),
   T('qa_assert_element', 'Gate 5: Assertion UI dengan polling. assertion: visible | not_visible | contains_text | screen_title | enabled | disabled | count_at_least | toast_contains (termasuk toast singkat yang sempat muncul sejak aksi terakhir) | seen_text | not_seen_text (teks tidak pernah muncul sejak aksi terakhir, dipantau selama timeout). Mengembalikan PASS/FAIL + confidence.', {
