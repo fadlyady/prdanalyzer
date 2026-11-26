@@ -150,6 +150,49 @@ async function findButtonOrClickable(page, term) {
   return null;
 }
 
+/** Item menu/tab: nama persis (role) lebih dulu, lalu elemen TERKECIL terlihat yang memuat teks (bukan <li> induk). */
+async function findMenuItem(page, item) {
+  for (const r of ['menuitem', 'link', 'button', 'tab', 'treeitem']) {
+    const l = page.getByRole(r, { name: item, exact: true });
+    const n = Math.min(await l.count().catch(() => 0), 10);
+    for (let i = 0; i < n; i++) if (await l.nth(i).isVisible().catch(() => false)) return l.nth(i);
+  }
+  const l = page.locator('a, button, [role="menuitem"], [role="link"], [role="treeitem"], [role="tab"], li, span, div').filter({ hasText: item });
+  const n = Math.min(await l.count().catch(() => 0), 80); let best = null; let bestLen = Infinity;
+  for (let i = 0; i < n; i++) {
+    const el = l.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const t = ((await el.innerText().catch(() => '')) || '').trim();
+    if (t.length < bestLen) { best = el; bestLen = t.length; }
+  }
+  return best;
+}
+
+/** Tunggu jaringan & indikator loading (spinner/skeleton/aria-busy) selesai — maks ~10 dtk. */
+async function waitForUiIdle(page) {
+  await page.waitForTimeout(500);
+  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  const busy = page.locator('[aria-busy="true"]:visible, .spinner:visible, .loading:visible, [class*="skeleton"]:visible, [class*="spinner"]:visible, .ant-spin-spinning:visible');
+  for (let i = 0; i < 20; i++) { if ((await busy.count().catch(() => 0)) === 0) break; await page.waitForTimeout(500); }
+  await page.waitForTimeout(300);
+}
+
+/** Teks sel per kolom tabel (header = nama kolom). null bila kolom tidak ditemukan. */
+async function columnCells(page, colName) {
+  return page.evaluate((name) => {
+    const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const vis = el => { const r = el.getBoundingClientRect(); const st = getComputedStyle(el); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'; };
+    const heads = [...document.querySelectorAll('th, [role="columnheader"]')].filter(vis);
+    const h = heads.find(x => norm(x.innerText) === norm(name)) || heads.find(x => norm(x.innerText).includes(norm(name)));
+    if (!h) return null;
+    const idx = [...h.parentElement.children].indexOf(h);
+    const table = h.closest('table, [role="table"], [role="grid"]');
+    if (!table) return null;
+    const rows = [...table.querySelectorAll('tbody tr, [role="row"]')].filter(r => vis(r) && !r.querySelector('th, [role="columnheader"]'));
+    return rows.map(r => (r.children[idx] ? r.children[idx].innerText : '').trim());
+  }, colName).catch(() => null);
+}
+
 // 4b. Session Management & Role Authentication Helpers (Agnostic Logout & Login)
 async function resetSession(page, context, targetBaseUrl) {
   console.log(`\x1b[33m[SESSION RESET] Menghapus cookies, localStorage, dan sessionStorage...\x1b[0m`);
@@ -524,14 +567,14 @@ async function executeUniversalSuite(testcaseMdPath) {
 
       if (credCheck.status === 'MISSING') {
         console.log(`   \x1b[33m[GATE 3 MISSING] ${credCheck.message}\x1b[0m`);
-        console.log(`   \x1b[33m[SKIPPED BATCH] Seluruh skenario untuk role "${batch.roleDisplay}" ditandai SKIP WITH REASON.\x1b[0m\n`);
+        console.log(`   \x1b[33m[BLOCKED BATCH] Seluruh skenario untuk role "${batch.roleDisplay}" ditandai BLOCKED (akun belum siap).\x1b[0m\n`);
         for (const tc of batch.cases) {
           const skipItem = {
             id: tc.id,
             title: tc.title,
             action: tc.title,
-            status: 'SKIP WITH REASON', priority: tc.priority || null,
-            notes: `Kredensial untuk role "${batch.roleDisplay}" belum terdaftar di file .env. Pengujian dilewati.`
+            status: 'BLOCKED', priority: tc.priority || null, failure_category: 'data',
+            notes: `Kredensial untuk role "${batch.roleDisplay}" belum ada di file rahasia profil (USER_${targetLookup}_<n>/PASS_${targetLookup}_<n>). Tambahkan akun lalu jalankan ulang.`
           };
           results.push(skipItem);
           groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(skipItem);
@@ -545,7 +588,7 @@ async function executeUniversalSuite(testcaseMdPath) {
         const ownerArg = (targetLookup === 'OWNER' ? process.argv.find(a => a.startsWith('--owner-key=')) : null);
         const chosenKey = credArg ? credArg.split('=')[1].trim().toUpperCase() : (ownerArg ? ownerArg.split('=')[1].trim().toUpperCase() : null);
 
-        selectedCred = chosenKey ? credCheck.candidates.find(c => c.identifier.toUpperCase() === chosenKey || c.key.toUpperCase() === chosenKey) : null;
+        selectedCred = chosenKey ? credCheck.candidates.find(c => [c.key, c.identifier, `USER_${chosenKey}`].map(x => String(x || '').toUpperCase()).some(x => x === chosenKey || x === `USER_${chosenKey}` || `${targetLookup}_${String(c.identifier || '').toUpperCase()}` === chosenKey)) : null;
         if (!selectedCred) {
           const keys = credCheck.candidates.map(c => c.key).join(', ');
           console.log(`   \x1b[33m[GATE 3 AMBIGUOUS] Role ${targetLookup} punya ${credCheck.candidates.length} kredensial (${keys}). Tanyakan user lalu ulangi dengan --credential-${targetLookup.toLowerCase()}=<KEY>.\x1b[0m\n`);
@@ -587,6 +630,11 @@ async function executeUniversalSuite(testcaseMdPath) {
         }
         console.log(`\x1b[36m[ROLE: ${batch.roleDisplay.toUpperCase()}] [RUN ${idx + 1}/${batch.cases.length}] ${tc.id}: ${tc.title}\x1b[0m`);
 
+        // Isolasi antar TC: mulai dari halaman awal yang dimuat ulang (filter/state SPA dari TC sebelumnya tidak terbawa)
+        if (targetBaseUrl && !process.argv.includes('--no-reset-between-tc')) {
+          await page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+          await waitForUiIdle(page);
+        }
         // Dynamic URL navigation per testcase
         const urlRes = resolveTestCaseUrl(tc, targetBaseUrl);
         if (urlRes.isOverride && urlRes.ok && !DOMAIN.check(urlRes.url).ok) {
@@ -666,10 +714,23 @@ async function executeUniversalSuite(testcaseMdPath) {
         }
       }
 
+      // Pattern 0a: pernyataan precondition login (dipenuhi gate login runner)
+      if (/^(user|pengguna)\s+(telah|sudah)\s+login\b/i.test(stepText.trim())) {
+        if (!currentActiveRole) { blockedNote = `Langkah ${sIdx + 1} mensyaratkan sudah login, tetapi tidak ada sesi login role yang terverifikasi.`; await failShot('precondition_login'); break; }
+        console.log(`     [PRECONDITION] Sudah login sebagai ${currentActiveRole} (diverifikasi gate login).`);
+        continue;
+      }
+      // Pattern 0b: tunggu loading / tekan Enter
+      if (/^(tekan\s+(tombol\s+)?enter|tunggu)\b/i.test(stepText.trim())) {
+        if (/enter/i.test(stepText)) await page.keyboard.press('Enter').catch(() => {});
+        await waitForUiIdle(page);
+        continue;
+      }
+
       // Pattern 1: Navigation
-      const navMatch = stepText.match(/(?:akses\s*menu|navigasi(?:\s*ke)?|buka\s*halaman)\s*(.+?)\.?\s*$/i);
+      const navMatch = stepText.match(/(?:akses\s*menu|navigasi(?:\s*ke)?|buka\s*halaman|berada\s+di\s+halaman)\s*(.+?)\.?\s*$/i);
       if (navMatch) {
-        const targetMenu = navMatch[1].trim().replace(/^["'`]|["'`]$/g, '');
+        const targetMenu = navMatch[1].trim().replace(/^(?:navigasi|menu)\s+/i, '').replace(/^["'`]|["'`]$/g, '');
         if (targetMenu.startsWith('/') || /^https?:\/\//i.test(targetMenu)) {
           const destUrl = targetMenu.startsWith('/') ? `${(targetBaseUrl || '').replace(/\/$/, '')}${targetMenu}` : targetMenu;
           const dg = DOMAIN.check(destUrl);
@@ -684,9 +745,8 @@ async function executeUniversalSuite(testcaseMdPath) {
           console.log(`     [NAV] Navigasi hierarki menu: ${menuParts.join(' -> ')}`);
           let missing = null;
           for (const part of menuParts) {
-            const item = part.replace(/["\\]/g, '\\$&');
-            const menuLoc = page.locator(`[role="menuitem"]:has-text("${item}"), nav a:has-text("${item}"), aside a:has-text("${item}"), a:has-text("${item}"), button:has-text("${item}"), span[role="link"]:has-text("${item}"), li:has-text("${item}")`).first();
-            if (await menuLoc.count() > 0 && await menuLoc.isVisible().catch(() => false)) {
+            const menuLoc = await findMenuItem(page, part);
+            if (menuLoc) {
               await menuLoc.click({ timeout: 5000 }).catch(() => { missing = part; });
               await page.waitForTimeout(1500);
             } else missing = part;
@@ -703,6 +763,37 @@ async function executeUniversalSuite(testcaseMdPath) {
         const chk = page.locator('input[type="checkbox"]:visible, [role="checkbox"]:visible, .ant-checkbox-input').first();
         if (await chk.count() === 0) { await fail('Checkbox tidak ditemukan pada halaman.', 'checkbox_not_found'); break; }
         try { await chk.click({ timeout: 5000 }); await page.waitForTimeout(1000); } catch (e) { await fail(`Checkbox tidak bisa diklik: ${e.message.split('\n')[0]}`); break; }
+        continue;
+      }
+
+      // Pattern 2b: buka dropdown / combobox filter ("Klik dropdown filter "X"")
+      const ddOpen = stepText.match(/^(?:klik|tekan|buka)\s+(?:dropdown|combobox|select|pilihan)\s*(?:filter\s*)?["“']([^"”']+)["”']\.?\s*$/i);
+      if (ddOpen) {
+        const name = ddOpen[1];
+        const cands = [page.locator(`[role="combobox"]:has-text("${name}")`), page.locator(`[aria-haspopup]:has-text("${name}")`), page.locator(`input[placeholder*="${name}" i]`), page.locator(`button:has-text("${name}")`), page.getByText(name, { exact: true })];
+        let opened = false;
+        for (const c of cands) {
+          const el = c.first();
+          if (await el.count() > 0 && await el.isVisible().catch(() => false)) { try { await el.click({ timeout: 5000 }); opened = true; } catch (e) { /* coba kandidat lain */ } break; }
+        }
+        if (!opened) { await fail(`Dropdown "${name}" tidak ditemukan / tidak bisa dibuka.`, 'dropdown_not_found'); break; }
+        await page.waitForTimeout(700);
+        continue;
+      }
+      // Pattern 2c: pilih opsi dari dropdown yang terbuka ("Pilih opsi "Y"" / "Cari dan pilih opsi ... "Y"")
+      const optPick = stepText.match(/^(cari\s+dan\s+)?pilih\s+opsi\b[^"“']*["“']([^"”']+)["”']/i);
+      if (optPick) {
+        const optName = optPick[2];
+        if (optPick[1]) {
+          const searchBox = page.locator('[role="listbox"] input:visible, [role="dialog"] input[type="search"]:visible, .ant-select-dropdown input:visible, input[aria-autocomplete]:visible').first();
+          if (await searchBox.count() > 0) { await searchBox.fill(optName).catch(() => {}); await page.waitForTimeout(800); }
+        }
+        let opt = page.getByRole('option', { name: optName, exact: true }).first();
+        if (await opt.count() === 0 || !(await opt.isVisible().catch(() => false))) opt = page.locator(`[role="option"]:visible`).filter({ hasText: optName }).first();
+        if (await opt.count() === 0) opt = await findMenuItem(page, optName) || page.locator('[data-none-qa]');
+        if (await opt.count() === 0) { await fail(`DEFECT / MISSING OPTION: Opsi "${optName}" tidak ditemukan pada dropdown yang terbuka.`, 'missing_option'); await page.keyboard.press('Escape').catch(() => {}); break; }
+        try { await opt.click({ timeout: 4000 }); } catch (e) { await fail(`Opsi "${optName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
+        if (/tunggu|loading|selesai/i.test(stepText)) await waitForUiIdle(page); else await page.waitForTimeout(1000);
         continue;
       }
 
@@ -765,6 +856,62 @@ async function executeUniversalSuite(testcaseMdPath) {
       for (const line of uiLines) {
         const quotes = [...line.matchAll(/["“”]([^"“”]{1,120})["“”]/g)].map(m => ({ q: m[1].trim(), idx: m.index, end: m.index + m[0].length }));
         if (!quotes.length) { unverifiedLines.push(line); continue; }
+        const lineNeg = /^(tidak|tak)\s+(ada|boleh|menampilkan|muncul)\b|^no\s/i.test(line) || /\btidak\s+ada\s+data\b/i.test(line);
+        const rowTexts = async () => page.evaluate(() => [...document.querySelectorAll('tbody tr, [role="row"]')].filter(r => r.offsetParent !== null && !r.querySelector('th, [role="columnheader"]')).map(r => r.innerText)).catch(() => []);
+        const wordRe = v => new RegExp(`(^|[^\\p{L}\\p{N}])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}\\p{N}])`, 'iu');
+        // Kalimat bersyarat ("Jika/Apabila ... tidak ada / belum tersedia ... empty state") hanya berlaku saat tabel kosong
+        if (/^(jika|apabila|bila|kalau|if)\b/i.test(line)) {
+          if (/(tidak\s+ada|belum\s+tersedia|kosong|empty|tidak\s+ditemukan)/i.test(line)) {
+            const rows = await rowTexts();
+            if (rows.length) { expectNotes.push(`syarat "${line.slice(0, 40)}…" tidak berlaku (tabel berisi ${rows.length} baris)`); continue; }
+            const qv = quotes.map(x => x.q);
+            const seen = [];
+            for (const v of qv) if (await page.getByText(v, { exact: false }).first().isVisible().catch(() => false)) seen.push(v);
+            if (!seen.length) { await fail(`Expected tidak terpenuhi: tabel kosong tetapi pesan ${qv.map(v => `"${v}"`).join('/')} tidak tampil.`, 'expected_failed'); break; }
+            verified++; continue;
+          }
+          unverifiedLines.push(line); continue;
+        }
+        // "... selain "V" tidak ditampilkan" = setiap baris tabel memuat V
+        const exceptM = line.match(/selain\s+["“]([^"”]+)["”]/i);
+        if (exceptM && /(tidak|tak)\s+(ditampilkan|tampil|muncul|ada)/i.test(line)) {
+          const rows = await rowTexts();
+          if (!rows.length) { unverifiedLines.push(`${line} (tabel kosong)`); continue; }
+          const bad = rows.filter(r => !wordRe(exceptM[1]).test(r));
+          if (bad.length) { await fail(`Expected tidak terpenuhi: ${bad.length} dari ${rows.length} baris tidak memuat "${exceptM[1]}" (contoh: "${bad[0].replace(/\s+/g, ' ').slice(0, 50)}").`, 'expected_failed'); break; }
+          verified++; expectNotes.push(`selain "${exceptM[1]}": ${rows.length} baris dicek`); continue;
+        }
+        // Assertion per kolom tabel: kolom "C" ... (seluruh/semua/hanya | tidak ada) ... "V"
+        const colM = line.match(/kolom\s+["“]([^"”]+)["”]/i);
+        if (colM) {
+          const colName = colM[1].trim();
+          const vals = quotes.map(x => x.q).filter(v => v !== colName);
+          if (vals.length) {
+            const cells = await columnCells(page, colName);
+            if (cells === null) { await fail(`Expected tidak bisa dicek: kolom "${colName}" tidak ditemukan di tabel.`, 'expected_failed'); break; }
+            if (!cells.length) { unverifiedLines.push(`${line} (tabel kosong)`); continue; }
+            const esc = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const has = c => vals.some(v => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(v)}($|[^\\p{L}\\p{N}])`, 'iu').test(c)); // kata utuh: "Active" ≠ "Inactive" 
+            const all = /\b(seluruh|semua|hanya|setiap)\b/i.test(line);
+            if (lineNeg) {
+              const bad = cells.filter(has);
+              if (bad.length) { await fail(`Expected tidak terpenuhi: ${bad.length} baris kolom "${colName}" memuat ${vals.map(v => `"${v}"`).join('/')} (seharusnya tidak ada).`, 'expected_failed'); break; }
+            } else if (all) {
+              const bad = cells.filter(c => !has(c));
+              if (bad.length) { await fail(`Expected tidak terpenuhi: ${bad.length} dari ${cells.length} baris kolom "${colName}" tidak memuat ${vals.map(v => `"${v}"`).join('/')} (contoh: "${bad[0].slice(0, 40)}").`, 'expected_failed'); break; }
+            } else if (!cells.some(has)) { await fail(`Expected tidak terpenuhi: tidak ada baris kolom "${colName}" yang memuat ${vals.map(v => `"${v}"`).join('/')}.`, 'expected_failed'); break; }
+            verified++; expectNotes.push(`kolom "${colName}": ${cells.length} baris dicek`);
+            continue;
+          }
+        }
+        if (lineNeg && !colM) {
+          // "Tidak ada data ... "V" ..." tanpa kolom: cek kolom tabel mana pun, lalu teks halaman
+          const allCells = await page.evaluate(() => [...document.querySelectorAll('tbody tr, [role="row"]')].filter(r => r.offsetParent !== null && !r.querySelector('th')).map(r => r.innerText)).catch(() => []);
+          const escW = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const bad = quotes.map(x => x.q).filter(v => allCells.some(c => new RegExp(`(^|[^\\p{L}\\p{N}])${escW(v)}($|[^\\p{L}\\p{N}])`, 'iu').test(c)));
+          if (bad.length) { await fail(`Expected tidak terpenuhi: data tabel masih memuat ${bad.map(v => `"${v}"`).join('/')} (seharusnya tidak ada).`, 'expected_failed'); break; }
+          verified++; continue;
+        }
         for (let qi = 0; qi < quotes.length; qi++) {
           const { q, idx, end } = quotes[qi];
           // Jendela negasi hanya sampai tanda kutip berikutnya (agar "A" tampil dan "B" tidak tampil tidak tertukar)
@@ -807,7 +954,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     else if (blockedNote) { status = 'BLOCKED'; notes = blockedNote; }
     else if (isMutationSkipped) { status = 'PARTIAL TEST WITH REASON'; notes = `PARTIAL TEST: ${mutationSkipReason}`; }
     else if (!uiLines.length) { status = 'PARTIAL TEST WITH REASON'; notes = 'Tidak ada Expected [UI] — tidak ada yang bisa diverifikasi di run UI.'; }
-    else if (!verified) { status = 'PARTIAL TEST WITH REASON'; notes = 'Langkah UI berjalan, tetapi Expected [UI] tidak memuat teks teramati dalam tanda kutip — tidak bisa diverifikasi otomatis; cek screenshot.'; }
+    else if (!verified) { status = 'PARTIAL TEST WITH REASON'; notes = unverifiedLines.some(l => /\(tabel kosong\)$/.test(l)) ? `Langkah UI berjalan, tetapi tabel kosong sehingga Expected per kolom tidak bisa diverifikasi (data uji belum tersedia?): ${unverifiedLines.map(l => l.slice(0, 70)).join(' | ')}` : 'Langkah UI berjalan, tetapi Expected [UI] tidak memuat teks teramati dalam tanda kutip — tidak bisa diverifikasi otomatis; cek screenshot.'; }
     else if (unverifiedLines.length) { status = 'PASSED (LOW CONFIDENCE)'; notes = `${verified} assertion teks lulus; ${unverifiedLines.length} baris expected tanpa teks teramati belum diverifikasi: ${unverifiedLines.map(l => l.slice(0, 60)).join(' | ')}`; }
     else { status = 'PASSED'; notes = `${verified} assertion teks Expected [UI] lulus.`; }
     if (expectNotes.length) notes += ` ${expectNotes.join(' ')}`;
