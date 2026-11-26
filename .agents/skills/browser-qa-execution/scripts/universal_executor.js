@@ -61,6 +61,16 @@ function loadEnvLegacy() {
 const QA_ENV = require(path.join(PROJECT_ROOT, 'scripts', 'lib', 'qa-env.cjs'));
 const { computeVerdict, verdictSummary } = require(path.join(PROJECT_ROOT, 'scripts', 'lib', 'verdict.cjs'));
 let RUN_LOC = null; // lokasi run & laporan (work/<ALIAS>/<fitur>/ bila terdaftar)
+let CURRENT_RUN = null;
+// Log run ke <run>/run.log (konsol sudah tersamar) agar error bisa dianalisa dari folder run
+let RUN_LOG = null;
+const _con = { log: console.log, warn: console.warn, error: console.error };
+function attachRunLog(dir) {
+  try { RUN_LOG = fs.createWriteStream(path.join(dir, 'run.log'), { flags: 'a' }); } catch (e) { RUN_LOG = null; return; }
+  const strip = a => a.map(x => (typeof x === 'string' ? x : (x && x.stack) || JSON.stringify(x))).join(' ').replace(/\x1b\[[0-9;]*m/g, '');
+  for (const k of ['log', 'warn', 'error']) console[k] = (...a) => { _con[k](...a); try { RUN_LOG && RUN_LOG.write(`[${new Date().toISOString()}] ${k === 'log' ? '' : k.toUpperCase() + ' '}${strip(a)}\n`); } catch (e) { /* abaikan */ } };
+}
+
 function createRunDir(featureName = 'test', sourceFile = null) {
   RUN_LOC = QA_ENV.resolveRunLocation(PROJECT_ROOT, featureName, AUTOMATE_RESULT_DIR, sourceFile);
   const now = new Date();
@@ -71,6 +81,8 @@ function createRunDir(featureName = 'test', sourceFile = null) {
   const runDir = path.join(RUN_LOC.runsDir, runId);
   fs.mkdirSync(runDir, { recursive: true });
   QA_ENV.registerRun(PROJECT_ROOT, RUN_LOC, { run_id: runId, path: runDir, executor: 'universal_executor', started_at: new Date().toISOString(), status: 'started' });
+  attachRunLog(runDir);
+  CURRENT_RUN = { runId, runDir };
   return { runId, runDir, timestamp };
 }
 
@@ -247,7 +259,9 @@ async function performRoleLogin(page, credential, targetBaseUrl) {
     }
 
     // Human Handshake Gate jika muncul OTP/CAPTCHA
-    const hasOtp = (await page.locator('input[name*="otp" i], input[placeholder*="otp" i], text="Verifikasi", text="OTP", iframe[src*="recaptcha"], iframe[src*="challenges.cloudflare"]').count()) > 0;
+    // CSS dan text= tidak boleh dicampur dalam satu daftar koma (Playwright melempar error) -> dicek terpisah
+    const hasOtp = ((await page.locator('input[name*="otp" i], input[placeholder*="otp" i], input[autocomplete="one-time-code"], iframe[src*="recaptcha"], iframe[src*="challenges.cloudflare"], iframe[src*="hcaptcha"]').count().catch(() => 0)) > 0)
+      || ((await page.getByText(/^\s*(verifikasi|kode otp|otp|masukkan kode)\b/i).count().catch(() => 0)) > 0);
     if (hasOtp) {
       console.log(`\n\x1b[35m[HUMAN HANDSHAKE GATE] Terdeteksi OTP / CAPTCHA verifikasi pada browser!\x1b[0m`);
       console.log(`Silakan selesaikan verifikasi langsung di jendela browser Chrome.`);
@@ -588,7 +602,12 @@ async function executeUniversalSuite(testcaseMdPath) {
         const ownerArg = (targetLookup === 'OWNER' ? process.argv.find(a => a.startsWith('--owner-key=')) : null);
         const chosenKey = credArg ? credArg.split('=')[1].trim().toUpperCase() : (ownerArg ? ownerArg.split('=')[1].trim().toUpperCase() : null);
 
-        selectedCred = chosenKey ? credCheck.candidates.find(c => [c.key, c.identifier, `USER_${chosenKey}`].map(x => String(x || '').toUpperCase()).some(x => x === chosenKey || x === `USER_${chosenKey}` || `${targetLookup}_${String(c.identifier || '').toUpperCase()}` === chosenKey)) : null;
+        const keyMatches = (c) => {
+          const key = String(c.key || '').toUpperCase(); const ident = String(c.identifier || '').toUpperCase();
+          return key === chosenKey || key === `USER_${chosenKey}` || ident === chosenKey || `${targetLookup}_${ident}` === chosenKey;
+        };
+        selectedCred = chosenKey ? credCheck.candidates.find(keyMatches) : null;
+        if (chosenKey && !selectedCred) console.log(`   \x1b[33m[GATE 3] --credential-${targetLookup.toLowerCase()}=${chosenKey} tidak cocok dengan kredensial mana pun (${credCheck.candidates.map(c => c.key).join(', ')}).\x1b[0m`);
         if (!selectedCred) {
           const keys = credCheck.candidates.map(c => c.key).join(', ');
           console.log(`   \x1b[33m[GATE 3 AMBIGUOUS] Role ${targetLookup} punya ${credCheck.candidates.length} kredensial (${keys}). Tanyakan user lalu ulangi dengan --credential-${targetLookup.toLowerCase()}=<KEY>.\x1b[0m\n`);
@@ -806,8 +825,10 @@ async function executeUniversalSuite(testcaseMdPath) {
         if (!ddBtn) { await fail(`Dropdown "${dropdownName}" tidak ditemukan.`, 'dropdown_not_found'); break; }
         try { await ddBtn.click(); await page.waitForTimeout(800); } catch (e) { await fail(`Dropdown "${dropdownName}" tidak bisa dibuka: ${e.message.split('\n')[0]}`); break; }
         if (optionName) {
-          const optionLoc = page.locator(`[role="option"]:has-text("${optionName}"), [role="menuitem"]:has-text("${optionName}"), li:has-text("${optionName}"), text="${optionName}"`).last();
-          if ((await optionLoc.count()) === 0) {
+          let optionLoc = page.getByRole('option', { name: optionName, exact: true }).first();
+          if ((await optionLoc.count().catch(() => 0)) === 0) optionLoc = page.locator(`[role="option"]:has-text("${optionName}"), [role="menuitem"]:has-text("${optionName}"), li:has-text("${optionName}")`).last();
+          if ((await optionLoc.count().catch(() => 0)) === 0) optionLoc = page.getByText(optionName, { exact: true }).last();
+          if ((await optionLoc.count().catch(() => 0)) === 0) {
             await fail(`DEFECT / MISSING OPTION: Opsi "${optionName}" tidak ditemukan pada dropdown "${dropdownName}".`, 'missing_option');
             await page.keyboard.press('Escape').catch(() => {});
             break;
@@ -1136,7 +1157,10 @@ Options:
   --tab-url=<substring>  Menentukan tab browser berdasarkan pencocokan substring URL
   --new-tab              Membuka tab baru secara eksplisit di browser aktif
   --skip-roles=<R1,R2>   Melewati eksekusi skenario untuk role tertentu (e.g. --skip-roles=CS)
-  --mutation-mode=<m>    safe | full | full_external (default: QA_MUTATION_MODE di .env, atau safe)
+  --credential-<role>=<KEY>  Pilih akun bila role punya >1 kredensial (e.g. --credential-owner=OWNER_1)
+  --clean-tabs           Tutup tab lain di Chrome QA (opt-in)
+  --no-reset-between-tc  Jangan muat ulang halaman awal di setiap TC
+  --mutation-mode=<m>    safe | ask | full | full_external (default safe; selain safe tiap langkah mutasi minta persetujuan dialog)
   --allow-mutation       Legacy: sama dengan --mutation-mode=full (CREATE/EDIT/DELETE; finansial tetap diblokir)
   --allow-destructive    Alias dari --allow-mutation
   --help, -h             Menampilkan panduan ini
@@ -1145,7 +1169,15 @@ Options:
   }
   executeUniversalSuite(targetFile).catch(err => {
     console.error('Universal suite failed:', err);
-    process.exit(1);
+    // Jejak error untuk analisa + status run di runs/index.json (bukan "started" selamanya)
+    try {
+      if (CURRENT_RUN) {
+        fs.writeFileSync(path.join(CURRENT_RUN.runDir, 'run_error.json'), JSON.stringify({ at: new Date().toISOString(), message: String(err && err.message || err), stack: String(err && err.stack || '').split('\n').slice(0, 12) }, null, 2));
+        QA_ENV.registerRun(PROJECT_ROOT, RUN_LOC, { run_id: CURRENT_RUN.runId, path: CURRENT_RUN.runDir, status: 'error', finished_at: new Date().toISOString(), error: String(err && err.message || err).slice(0, 300) });
+      }
+    } catch (e) { /* abaikan */ }
+    const done = () => process.exit(1);
+    if (RUN_LOG) RUN_LOG.end(done); else done();
   });
 }
 
