@@ -501,10 +501,31 @@ async function columnCells(page, colName) {
 }
 
 // 4b. Session Management & Role Authentication Helpers (Agnostic Logout & Login)
-async function resetSession(page, context, targetBaseUrl) {
-  console.log(`\x1b[33m[SESSION RESET] Menghapus cookies, localStorage, dan sessionStorage...\x1b[0m`);
+/**
+ * Bersihkan state browser QA: cookies (semua domain, termasuk SSO), cache HTTP, dan storage origin target
+ * (localStorage, sessionStorage, IndexedDB, service worker, cache storage). Profil Chrome QA persisten di disk,
+ * jadi menutup browser saja TIDAK menghapus sesi login — pembersihan ini yang menjamin run mulai dari nol.
+ */
+async function clearBrowserState(context, page, targetBaseUrl) {
+  const done = [];
   try {
-    await context.clearCookies();
+    const cdp = await context.newCDPSession(page);
+    if (await cdp.send('Network.clearBrowserCookies').then(() => true).catch(() => false)) done.push('cookies');
+    if (await cdp.send('Network.clearBrowserCache').then(() => true).catch(() => false)) done.push('cache');
+    if (targetBaseUrl) {
+      const origin = new URL(targetBaseUrl).origin;
+      if (await cdp.send('Storage.clearDataForOrigin', { origin, storageTypes: 'all' }).then(() => true).catch(() => false)) done.push('storage origin target');
+    }
+    await cdp.detach().catch(() => {});
+  } catch (e) { /* fallback di bawah */ }
+  await context.clearCookies().catch(() => {});
+  return done;
+}
+
+async function resetSession(page, context, targetBaseUrl) {
+  console.log(`\x1b[33m[SESSION RESET] Menghapus cookies, cache, dan storage...\x1b[0m`);
+  try {
+    await clearBrowserState(context, page, targetBaseUrl);
     await page.evaluate(() => {
       try { localStorage.clear(); } catch (e) {}
       try { sessionStorage.clear(); } catch (e) {}
@@ -719,7 +740,7 @@ async function executeUniversalSuite(testcaseMdPath) {
   }
 
   let browser;
-  let launchedByRunner = false; // tutup Chrome di akhir HANYA bila runner yang membukanya (sesi login user tidak dibuang)
+  let browserCtx = null; let browserPage = null; let runTargetUrl = null; // untuk pembersihan sesi di akhir run
   try {
     // 1. Periksa apakah browser sudah terbuka sebelumnya
     const isAlreadyOpen = await checkCDPAlive();
@@ -733,7 +754,6 @@ async function executeUniversalSuite(testcaseMdPath) {
     } else {
       // Browser belum terbuka: luncurkan Chrome otomatis dengan target URL (jika ada)
       await ensureBrowserOpen(targetBaseUrl);
-      launchedByRunner = true;
     }
 
     // 2. Hubungkan client Playwright melalui CDP (port 9222)
@@ -772,8 +792,9 @@ async function executeUniversalSuite(testcaseMdPath) {
     }
 
     // TAB CLEANUP: Tutup tab-tab sisa pengujian sebelumnya agar tidak bertumpuk di browser
+    // Default: hanya 1 tab kerja (tab lain = sumber salah target). --keep-tabs untuk mempertahankan.
     const allPages = context.pages();
-    if (allPages.length > 1 && process.argv.includes('--clean-tabs')) { // opt-in: tutup tab lain hanya bila diminta
+    if (allPages.length > 1 && !process.argv.includes('--keep-tabs')) {
       console.log(`\x1b[33m[TAB CLEANUP] Membersihkan tab-tab sisa pengujian sebelumnya (menjaga 1 tab kerja aktif)...\x1b[0m`);
       for (const otherPage of allPages) {
         if (otherPage !== page) {
@@ -786,10 +807,24 @@ async function executeUniversalSuite(testcaseMdPath) {
       }
     }
 
+    browserCtx = context; browserPage = page; runTargetUrl = targetBaseUrl;
+    // Run selalu mulai dari sesi bersih (tanpa login/cookie/cache sisa run sebelumnya). --keep-session untuk melewati
+    // (mis. login OTP manual yang sudah disiapkan).
+    if (!process.argv.includes('--keep-session')) {
+      const cleared = await clearBrowserState(context, page, targetBaseUrl);
+      console.log(`\x1b[33m[CLEAN START] Sesi browser dibersihkan: ${cleared.join(', ') || 'cookies'}.\x1b[0m`);
+      if (targetBaseUrl && page.url() && !/^(about:blank|chrome:\/\/)/.test(page.url())) await page.goto('about:blank').catch(() => {});
+    }
+
     if (targetBaseUrl && (!page.url() || page.url().startsWith('chrome://') || page.url().includes('about:blank'))) {
       console.log(`\x1b[34m[NAVIGATE] Mengarahkan tab ke URL target (host ${hostMask(targetBaseUrl)})\x1b[0m`);
       await page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       await page.waitForTimeout(3000);
+    }
+    // Target tidak bisa diakses (VPN/jaringan/server mati): hentikan run, jangan hasilkan FAILED palsu per TC.
+    if (targetBaseUrl && /^chrome-error:\/\//.test(page.url())) {
+      await page.screenshot({ path: path.join(runDir, 'TARGET_unreachable.png') }).catch(() => {});
+      throw new Error(`Target URL tidak bisa diakses (host ${hostMask(targetBaseUrl)}). Cek VPN/jaringan/status staging, lalu jalankan ulang.`);
     }
 
     // ==========================================
@@ -1590,11 +1625,17 @@ async function executeUniversalSuite(testcaseMdPath) {
     };
   } finally {
     console.log(`\n\x1b[33m=== CLEANUP: MENUTUP BROWSER OTOMATIS ===\x1b[0m`);
+    const keepBrowser = process.argv.includes('--keep-browser');
+    // Jangan tinggalkan sesi login staging di profil Chrome QA (persisten di disk) setelah run.
+    if (browserCtx && browserPage && !process.argv.includes('--keep-session')) {
+      const cleared = await clearBrowserState(browserCtx, browserPage, runTargetUrl).catch(() => []);
+      console.log(`[BROWSER] Sesi dibersihkan di akhir run (${(cleared || []).join(', ') || 'cookies'}).`);
+    }
     if (browser) {
       await browser.close().catch(() => {}); // connectOverCDP: hanya memutus koneksi Playwright
     }
-    if (launchedByRunner || process.argv.includes('--close-browser')) await closeBrowser();
-    else console.log('[BROWSER] Chrome QA dibuka sebelum run -> dibiarkan terbuka (pakai --close-browser untuk menutup).');
+    if (!keepBrowser) await closeBrowser(); // default: tidak ada browser idle setelah run
+    else console.log('[BROWSER] --keep-browser: Chrome QA dibiarkan terbuka (untuk debug).');
   }
 }
 
@@ -1614,13 +1655,14 @@ Options:
   --new-tab              Membuka tab baru secara eksplisit di browser aktif
   --skip-roles=<R1,R2>   Melewati eksekusi skenario untuk role tertentu (e.g. --skip-roles=CS)
   --credential-<role>=<KEY>  Pilih akun bila role punya >1 kredensial (e.g. --credential-owner=OWNER_1)
-  --clean-tabs           Tutup tab lain di Chrome QA (opt-in)
+  --keep-tabs            Jangan tutup tab lain di Chrome QA (default: hanya 1 tab kerja)
+  --keep-session         Jangan bersihkan cookies/cache/storage di awal & akhir run (default: selalu bersih)
+  --keep-browser         Jangan tutup Chrome QA di akhir run (default: selalu ditutup, untuk debug saja)
   --no-reset-between-tc  Jangan muat ulang halaman awal di setiap TC
   --mutation-mode=<m>    safe | ask | full | full_external (default safe; selain safe tiap langkah mutasi minta persetujuan dialog)
   --allow-mutation       Legacy: sama dengan --mutation-mode=full (CREATE/EDIT/DELETE; finansial tetap diblokir)
   --allow-destructive    Alias dari --allow-mutation
   --lint                 Preflight TC saja (tanpa browser): langkah tak dikenali, mutasi, expected tak terverifikasi
-  --close-browser        Tutup Chrome QA di akhir walau sudah terbuka sebelum run (default: hanya bila dibuka runner)
   --help, -h             Menampilkan panduan ini
 `);
     process.exit(0);

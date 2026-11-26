@@ -291,7 +291,7 @@ Fitur Unggulan & Gerbang Keamanan:
 - **Mutasi dengan persetujuan**: run selalu mulai *safe*. Mode **ask** = setiap aksi ubah data ditanyakan lewat dialog di komputer Anda; **full dengan plan** = Anda menyetujui plan sekali, lalu hanya langkah di plan yang dijalankan. AI tidak bisa menyetujui sendiri.
 - **Kunci plan**: aksi/TC di luar plan yang disetujui diblokir (`PLAN_VIOLATION`) dan tercatat; plan berubah = wajib setujui ulang.
 - **Network guard**: request ubah data (PUT/PATCH/DELETE) di luar aksi yang disetujui dibatalkan — pengaman untuk tombol ikon/dropdown yang tidak terdeteksi.
-- **Anti Tab Hijacking**: hanya host staging dari profil; tab lain tidak ditutup tanpa izin.
+- **Anti Tab Hijacking**: hanya host staging dari profil; Chrome QA (profil khusus QA) dipakai dengan 1 tab kerja, sesi dibersihkan di awal & akhir run, dan browser ditutup setelah run (runner CLI). Jangan pakai profil Chrome QA untuk browsing pribadi.
 - **Zero Password Leak**: password diisi server langsung ke form, login diverifikasi; AI hanya melihat username tersamar.
 - **Hasil jujur**: expected diverifikasi; elemen tidak ada = FAILED, langkah tak dikenali = BLOCKED, expected tak bisa dicek = PARTIAL — tidak ada PASSED tanpa bukti.
 
