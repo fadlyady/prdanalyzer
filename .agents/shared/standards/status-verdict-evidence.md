@@ -54,6 +54,14 @@ verdict, menulis `report_data.json`, laporan `reports/Report_<run>_REVIEWED.docx
 | `mutation_ledger.jsonl` | mutasi dijalankan/diblokir + teardown data ber-TAG |
 | `manifest.json` | sha256 setiap file evidence |
 | `review.json` | reviewer (runner), waktu, koreksi status (sebelum → sesudah + alasan), keputusan |
+| `actions.jsonl` / `run_results.json` | jejak aksi & assertion; hasil akhir per TC (`qa_record_result`) |
+| `plan_snapshot.json` + `plan_conformance.json` | plan yang dijalankan (sha256, disetujui siapa/kapan/lewat apa) + langkah dijalankan/diblokir/pelanggaran |
+| `network_signals.json` | keputusan network guard, request gagal, console error |
+
+**Persetujuan & validitas run (Gate 4/7):** menaikkan mode mutasi dan mutasi di mode `ask` hanya sah lewat dialog persetujuan
+di komputer user (tercatat di `mutation_ledger.jsonl`: `APPROVED`/`REJECTED`, channel, waktu). Ada `PLAN_VIOLATION`,
+`NAV_CLAIM_VIOLATION`, `DOMAIN_VIOLATION`, atau mutasi tanpa persetujuan di mode ask → run **INVALID**: verdict ditahan
+(`INSUFFICIENT DATA`) sampai reviewer mengakui (`acknowledge_violations: true` + catatan di `review.json`).
 
 Laporan & verdict dibangkitkan hanya dari file di atas. Laporan tanpa `review.json` berlabel `DRAFT`.
 

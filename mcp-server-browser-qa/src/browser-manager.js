@@ -112,6 +112,7 @@ export class BrowserManager {
       stdio: 'ignore'
     });
     this.chromeProcess.unref();
+    this.launchedByUs = true;
 
     // Poll until CDP is available (up to 10 seconds)
     for (let i = 0; i < 20; i++) {
@@ -135,13 +136,16 @@ export class BrowserManager {
     const pages = this.context.pages();
 
     if (tabId) {
-      // Find page matching tabId
+      // Cocokkan ID target CDP (dari /json/list) dengan page Playwright
       for (const p of pages) {
-        if (p.url().includes(tabId)) {
-          this.activePage = p;
-          break;
-        }
+        try {
+          const s = await this.context.newCDPSession(p);
+          const { targetInfo } = await s.send('Target.getTargetInfo');
+          await s.detach().catch(() => {});
+          if (targetInfo && targetInfo.targetId === tabId) { this.activePage = p; break; }
+        } catch { /* lanjut */ }
       }
+      if (!this.activePage) throw new Error(`Tab ${tabId} tidak ditemukan (sudah ditutup?). Panggil qa_check_browser_state lagi.`);
     }
 
     if (!this.activePage) {
@@ -203,7 +207,7 @@ export class BrowserManager {
     return this.evidenceDir;
   }
 
-  async captureScreenshot(name = 'step') {
+  async captureScreenshot(name = 'step', opts = {}) {
     if (!this.activePage || this.activePage.isClosed()) return null;
     const safeName = name.replace(/[^a-zA-Z0-9_-]/g, '_');
     const filename = `${safeName}.png`;
@@ -211,15 +215,20 @@ export class BrowserManager {
       ? path.join(this.evidenceDir, filename)
       : path.join(os.tmpdir(), filename);
 
-    await this.activePage.screenshot({ path: fullPath, fullPage: false });
+    await this.activePage.screenshot({ path: fullPath, fullPage: Boolean(opts.fullPage) });
     return fullPath;
   }
 
   async closeBrowser() {
     if (this.browser) {
+      // Tutup Chrome hanya bila diluncurkan server ini; Chrome milik user cukup diputus koneksinya.
+      if (this.launchedByUs) {
+        try { const s = await this.browser.newBrowserCDPSession(); await s.send('Browser.close'); } catch { /* sudah tertutup */ }
+      }
       try {
         await this.browser.close();
       } catch {}
+      this.launchedByUs = false;
       this.browser = null;
       this.context = null;
       this.activePage = null;
