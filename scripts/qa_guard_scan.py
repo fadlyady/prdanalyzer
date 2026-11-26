@@ -70,6 +70,28 @@ def read_denylist():
         return []
     return [l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')]
 
+def read_work_testdata():
+    """Nilai dalam kutip dari TC lokal (work/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
+    Dipakai sebagai PERINGATAN (tidak menolak commit) karena sebagian bisa berupa kata UI generik."""
+    vals = set()
+    wd = os.path.join(ROOT, 'work')
+    for base, _, files in os.walk(wd):
+        for fn in files:
+            if fn.endswith('.md') and 'testcase' in fn.lower():
+                try:
+                    txt = open(os.path.join(base, fn), encoding='utf-8', errors='ignore').read()
+                except OSError:
+                    continue
+                for m in re.finditer(r'["\u201c]([^"\u201c\u201d\n]{4,80})["\u201d]', txt):
+                    v = m.group(1).strip()
+                    if v and not v.startswith(('{{', 'http')):
+                        vals.add(v)
+    return vals
+
+def added_lines(path):
+    r = subprocess.run(['git', 'diff', '--cached', '-U0', '--', path], capture_output=True, text=True, cwd=ROOT).stdout
+    return [l[1:] for l in r.splitlines() if l.startswith('+') and not l.startswith('+++')]
+
 def mask(s):
     s = str(s)
     return (s[:2] + '***' + s[-1:]) if len(s) > 4 else '***'
@@ -126,6 +148,22 @@ def main(args):
                 dom = m.group(0).split('@', 1)[1].lower()
                 if dom not in ALLOWED_EMAIL_DOMAINS and not re.search(r'(^|\.)example\.(com|org|net|internal)$|\.example$|\.invalid$|\.test$', dom):
                     findings.append((rel, i, 'email', mask(m.group(0))))
+    # Peringatan: data uji dari TC lokal muncul di baris yang baru ditambahkan (tidak menolak commit)
+    if staged:
+        tdata = read_work_testdata()
+        warns = []
+        for f in files:
+            if re.match(r'^work/', f):
+                continue
+            for line in added_lines(f):
+                for v in tdata:
+                    if re.search(r'(?<![\w])' + re.escape(v) + r'(?![\w])', line):
+                        warns.append((f, mask(v)))
+        if warns:
+            print(f'[QA GUARD] PERINGATAN: {len(warns)} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
+            for f, v in sorted(set(warns))[:50]:
+                print(f'  {f}  {v}')
+            print('  Bila itu data uji/nama aplikasi, ganti dengan contoh generik sebelum push (tambahkan ke .secrets/denylist.txt agar diblokir).')
     if findings:
         print(f'[QA GUARD] DITOLAK: {len(findings)} temuan pada {len({x[0] for x in findings})} file.')
         for f, i, kind, val in findings[:200]:
