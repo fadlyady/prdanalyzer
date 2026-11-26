@@ -124,8 +124,13 @@ async function findInput(page, term) {
     const loc = page.locator(s).first();
     if (await loc.count() > 0 && await loc.isVisible()) return loc;
   }
-  // Fallback to first text/search input (exclude number, checkbox, radio, hidden)
-  return page.locator('input[type="text"]:visible, input[type="search"]:visible, input:not([type="number"]):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):visible').first();
+  // Fallback ke input teks pertama HANYA untuk petunjuk generik (pencarian); field spesifik yang tidak ditemukan = gagal,
+  // supaya runner tidak mengisi field yang salah lalu melaporkan lolos.
+  if (/^(pencarian|cari|search|kata kunci)$/i.test(cleanTerm)) {
+    const fb = page.locator('input[type="search"]:visible, input[type="text"]:visible').first();
+    if (await fb.count() > 0) return fb;
+  }
+  return null;
 }
 
 async function findButtonOrClickable(page, term) {
@@ -166,7 +171,8 @@ async function resetSession(page, context, targetBaseUrl) {
 
 async function performRoleLogin(page, credential, targetBaseUrl) {
   if (!targetBaseUrl || !credential) return;
-  console.log(`\x1b[34m[AUTH] Memeriksa status login untuk role "${credential.role}" (${credential.username})...\x1b[0m`);
+  const mUser = credential.username && credential.username.length > 4 ? `${credential.username.slice(0, 2)}***${credential.username.slice(-2)}` : '****';
+  console.log(`\x1b[34m[AUTH] Memeriksa status login untuk role "${credential.role}" (${mUser})...\x1b[0m`);
 
   if (!page.url() || page.url().startsWith('chrome://') || page.url().includes('about:blank')) {
     await page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
@@ -180,10 +186,10 @@ async function performRoleLogin(page, credential, targetBaseUrl) {
   if (isLoginPage) {
     if (!credential.username || !credential.password) {
       console.warn(`\x1b[33m[AUTH WARN] Kredensial untuk role "${credential.role}" belum lengkap di .env!\x1b[0m`);
-      return;
+      return { ok: false, reason: 'kredensial belum lengkap di file rahasia profil' };
     }
 
-    console.log(`\x1b[33m[AUTH LOGIN] Mengisi form login untuk role "${credential.role}" (${credential.username})...\x1b[0m`);
+    console.log(`\x1b[33m[AUTH LOGIN] Mengisi form login untuk role "${credential.role}" (${mUser})...\x1b[0m`);
     const emailInput = page.locator('input[type="email"], input[name="email"], input[name="username"], input[name*="user" i], input[placeholder*="email" i], input[placeholder*="username" i], #email, #username').first();
     const passInput = page.locator('input[type="password"], input[name="password"], #password').first();
     const submitBtn = page.locator('button[type="submit"], input[type="submit"], button:has-text("Masuk"), button:has-text("Login"), button:has-text("Sign in")').first();
@@ -211,8 +217,17 @@ async function performRoleLogin(page, credential, targetBaseUrl) {
         }
       }
     }
+    // Verifikasi login: masih di halaman login / field password masih tampil = gagal
+    const still = page.url().includes('/login') || page.url().includes('/signin') || (await page.locator('input[type="password"]:visible').count()) > 0;
+    if (still) {
+      const errText = await page.locator('[role="alert"], .error, .ant-message, .toast, [class*="error"]').first().innerText().catch(() => '');
+      return { ok: false, reason: `masih di halaman login setelah submit${errText ? ` (pesan: ${errText.slice(0, 80)})` : ''}` };
+    }
+    console.log(`\x1b[32m[AUTH] Login berhasil.\x1b[0m`);
+    return { ok: true };
   } else {
-    console.log(`\x1b[32m[AUTH] Sesi aktif terdeteksi di dashboard (${page.url()}).\x1b[0m`);
+    console.log(`\x1b[32m[AUTH] Sesi aktif terdeteksi (${page.url().replace(/^https?:\/\/[^/]+/, '')}).\x1b[0m`);
+    return { ok: true, reused: true };
   }
 }
 
@@ -250,6 +265,18 @@ async function executeUniversalSuite(testcaseMdPath) {
   }
 
   const baseFileName = path.basename(testcaseMdPath, '.md');
+  // Guard bersama (ESM) — policy, domain, persetujuan manusia
+  const POLICY = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'policy.js'));
+  const { DomainGuard } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'guards.js'));
+  const { ApprovalBroker } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'approval.js'));
+  const DOMAIN = new DomainGuard(env);
+  const BROKER = new ApprovalBroker(env);
+  const RUN_TAG = `${(env.QA_DATA_TAG_PREFIX || 'QAAUTO').replace(/[^\w-]/g, '')}-${new Date().toISOString().slice(2, 16).replace(/[-T:]/g, '')}`;
+  const approvalLog = [];
+  let haltRun = false;
+  const maskUser = u => (u && u.length > 4 ? `${u.slice(0, 2)}***${u.slice(-2)}` : '****');
+  const hostMask = u => { try { const h = new URL(u).hostname; return h.length > 6 ? `${h.slice(0, 4)}***` : '***'; } catch { return '***'; } };
+
   const { runId, runDir, timestamp } = createRunDir(QA_ENV.featureFromPath(PROJECT_ROOT, testcaseMdPath) || baseFileName, testcaseMdPath);
 
   console.log(`\n\x1b[32m=== MEMULAI UNIVERSAL QA TEST EXECUTION ===\x1b[0m`);
@@ -268,33 +295,37 @@ async function executeUniversalSuite(testcaseMdPath) {
 
   let targetBaseUrl = '';
   if (targetUrlArg) {
-    targetBaseUrl = targetUrlArg.split('=')[1].trim();
-    console.log(`[GATE 2 URL] Menggunakan URL langsung via flag: ${targetBaseUrl}`);
+    targetBaseUrl = targetUrlArg.split('=').slice(1).join('=').trim();
+    console.log(`[GATE 2 URL] Menggunakan URL dari flag --target-url (host ${hostMask(targetBaseUrl)})`);
   } else if (urlVarArg) {
     const varName = urlVarArg.split('=')[1].trim();
     targetBaseUrl = env[varName] || '';
     if (!targetBaseUrl) {
       console.warn(`\x1b[33m[GATE 2 WARN] Variabel "${varName}" tidak ditemukan di file .env.\x1b[0m`);
     } else {
-      console.log(`[GATE 2 URL] Menggunakan variabel URL .env [${varName}]: ${targetBaseUrl}`);
+      console.log(`[GATE 2 URL] Menggunakan variabel URL [${varName}] (host ${hostMask(targetBaseUrl)})`);
     }
   } else if (process.env.TARGET_URL) {
     targetBaseUrl = process.env.TARGET_URL.trim();
-    console.log(`[GATE 2 URL] Menggunakan TARGET_URL dari process.env: ${targetBaseUrl}`);
+    console.log(`[GATE 2 URL] Menggunakan TARGET_URL dari process.env (host ${hostMask(targetBaseUrl)})`);
   } else {
     // Auto-discovery scanner on .env
     const urlCandidates = discoverUrlVariables(env);
     if (urlCandidates.length === 1) {
       targetBaseUrl = urlCandidates[0].value;
-      console.log(`[GATE 2 AUTO-DETECT] Menemukan variabel URL tunggal di .env: ${urlCandidates[0].key} (${targetBaseUrl})`);
+      console.log(`[GATE 2 AUTO-DETECT] Variabel URL tunggal: ${urlCandidates[0].key} (host ${hostMask(targetBaseUrl)})`);
     } else if (urlCandidates.length > 1) {
       console.log(`\x1b[33m[GATE 2 DISCOVERY] Ditemukan ${urlCandidates.length} kandidat variabel URL di .env:\x1b[0m`);
-      urlCandidates.forEach((c, i) => console.log(`   ${i + 1}. ${c.key} = ${c.value}`));
-      targetBaseUrl = urlCandidates[0].value;
-      console.log(`   Default menggunakan: ${urlCandidates[0].key} (${targetBaseUrl}). (Gunakan --url-var=<KEY> atau --target-url=<URL> untuk menentukan pilihan spesifik).\n`);
+      urlCandidates.forEach((c, i) => console.log(`   ${i + 1}. ${c.key} (host ${hostMask(c.value)})`));
+      throw new Error(`[GATE 2] ${urlCandidates.length} kandidat variabel URL — tanyakan user lalu ulangi dengan --url-var=<KEY> (${urlCandidates.map(c => c.key).join(', ')}).`);
     } else {
       console.warn(`\x1b[33m[GATE 2 WARNING] Tidak ditemukan variabel URL (URL/HOST/DOMAIN) di .env. Browser akan mengandalkan sesi tab aktif.\x1b[0m\n`);
     }
+  }
+
+  if (targetBaseUrl) {
+    const dg = DOMAIN.check(targetBaseUrl);
+    if (!dg.ok) throw new Error(`[GATE 2 DOMAIN GUARD] Target URL ditolak: ${dg.reason}`);
   }
 
   // Gate 3: Credential Verification & Disambiguation Check
@@ -320,7 +351,7 @@ async function executeUniversalSuite(testcaseMdPath) {
       } else if (check.status === 'AMBIGUOUS') {
         console.log(`\x1b[33m[GATE 3 DISAMBIGUATION] Role "${r}" ambigu: terdapat ${check.candidates.length} kredensial di .env (${check.candidates.map(c => c.key).join(', ')}).\x1b[0m`);
       } else {
-        console.log(`\x1b[32m[GATE 3 OK] Role "${r}" -> ${check.credential.key} (${check.credential.username})\x1b[0m`);
+        console.log(`\x1b[32m[GATE 3 OK] Role "${r}" -> ${check.credential.key} (${maskUser(check.credential.username)})\x1b[0m`);
       }
     }
     console.log('');
@@ -335,7 +366,7 @@ async function executeUniversalSuite(testcaseMdPath) {
       openTabsBefore = await getOpenBrowserTabs();
       console.log(`\x1b[32m[BROWSER STATE] Browser Google Chrome QA sudah terbuka dengan ${openTabsBefore.length} tab terdeteksi.\x1b[0m`);
       openTabsBefore.forEach((tab, i) => {
-        console.log(`   - Tab [${i}]: "${tab.title}" (${tab.url})`);
+        console.log(`   - Tab [${i}]: ${DOMAIN.check(tab.url).ok ? 'staging' : 'lain'} ${String(tab.url).replace(/^https?:\/\/[^/]+/, '').slice(0, 60)}`);
       });
     } else {
       // Browser belum terbuka: luncurkan Chrome otomatis dengan target URL (jika ada)
@@ -363,25 +394,29 @@ async function executeUniversalSuite(testcaseMdPath) {
     } else if (tabIndexArg) {
       const idx = parseInt(tabIndexArg.split('=')[1], 10);
       page = initialPages[idx] || initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab indeks [${idx}]: "${await page.title()}" (${page.url()})\x1b[0m`);
+      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab indeks [${idx}]\x1b[0m`);
     } else if (tabUrlArg) {
       const subUrl = tabUrlArg.split('=')[1].trim();
       page = initialPages.find(p => p.url().includes(subUrl)) || initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab URL cocok ("${subUrl}"): "${await page.title()}" (${page.url()})\x1b[0m`);
-    } else {
+      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab dengan URL memuat "${subUrl}"\x1b[0m`);
+    } else if (initialPages.length === 1 && (/^(about:blank|chrome:\/\/)/.test(initialPages[0].url()) || DOMAIN.check(initialPages[0].url()).ok)) {
       page = initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab aktif saat ini: "${await page.title()}" (${page.url()})\x1b[0m`);
+      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan satu-satunya tab (staging/kosong).\x1b[0m`);
+    } else {
+      // Zero-wrong-tab: tanpa pilihan eksplisit, jangan pakai tab kerja user — buka tab baru.
+      page = await context.newPage();
+      console.log(`\x1b[34m[TAB RESOLUTION] ${initialPages.length} tab terbuka tanpa pilihan eksplisit -> membuka tab baru (pakai --tab-index/--tab-url untuk memilih).\x1b[0m`);
     }
 
     // TAB CLEANUP: Tutup tab-tab sisa pengujian sebelumnya agar tidak bertumpuk di browser
     const allPages = context.pages();
-    if (allPages.length > 1) {
+    if (allPages.length > 1 && process.argv.includes('--clean-tabs')) { // opt-in: tutup tab lain hanya bila diminta
       console.log(`\x1b[33m[TAB CLEANUP] Membersihkan tab-tab sisa pengujian sebelumnya (menjaga 1 tab kerja aktif)...\x1b[0m`);
       for (const otherPage of allPages) {
         if (otherPage !== page) {
           try {
             const oUrl = otherPage.url();
-            console.log(`   ✖ Menutup tab tidak terpakai: "${await otherPage.title()}" (${oUrl})`);
+            console.log(`   ✖ Menutup tab lain (${oUrl.replace(/^https?:\/\/[^/]+/, '') || 'kosong'})`);
             await otherPage.close().catch(() => {});
           } catch (e) {}
         }
@@ -389,7 +424,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     }
 
     if (targetBaseUrl && (!page.url() || page.url().startsWith('chrome://') || page.url().includes('about:blank'))) {
-      console.log(`\x1b[34m[NAVIGATE] Mengarahkan tab awal ke URL target: ${targetBaseUrl}\x1b[0m`);
+      console.log(`\x1b[34m[NAVIGATE] Mengarahkan tab ke URL target (host ${hostMask(targetBaseUrl)})\x1b[0m`);
       await page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
       await page.waitForTimeout(3000);
     }
@@ -510,11 +545,15 @@ async function executeUniversalSuite(testcaseMdPath) {
         const ownerArg = (targetLookup === 'OWNER' ? process.argv.find(a => a.startsWith('--owner-key=')) : null);
         const chosenKey = credArg ? credArg.split('=')[1].trim().toUpperCase() : (ownerArg ? ownerArg.split('=')[1].trim().toUpperCase() : null);
 
-        if (chosenKey) {
-          selectedCred = credCheck.candidates.find(c => c.identifier.toUpperCase() === chosenKey || c.key.toUpperCase() === chosenKey) || credCheck.candidates[0];
-        } else {
-          selectedCred = credCheck.candidates[0];
-          console.log(`   \x1b[33m[AMBIGUOUS RESOLUTION] Menggunakan kredensial pertama untuk ${targetLookup}: ${selectedCred.key} (${selectedCred.username}).\x1b[0m`);
+        selectedCred = chosenKey ? credCheck.candidates.find(c => c.identifier.toUpperCase() === chosenKey || c.key.toUpperCase() === chosenKey) : null;
+        if (!selectedCred) {
+          const keys = credCheck.candidates.map(c => c.key).join(', ');
+          console.log(`   \x1b[33m[GATE 3 AMBIGUOUS] Role ${targetLookup} punya ${credCheck.candidates.length} kredensial (${keys}). Tanyakan user lalu ulangi dengan --credential-${targetLookup.toLowerCase()}=<KEY>.\x1b[0m\n`);
+          for (const tc of batch.cases) {
+            const it = { id: tc.id, title: tc.title, action: tc.title, status: 'BLOCKED', priority: tc.priority || null, failure_category: 'data', notes: `Kredensial role ${targetLookup} ambigu (${keys}); user belum memilih (--credential-${targetLookup.toLowerCase()}=<KEY>).` };
+            results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it);
+          }
+          continue;
         }
       }
 
@@ -526,16 +565,34 @@ async function executeUniversalSuite(testcaseMdPath) {
 
       // 4. Melakukan login satu kali untuk seluruh skenario dalam batch ini
       if (selectedCred && targetBaseUrl) {
-        await performRoleLogin(page, selectedCred, targetBaseUrl);
+        const login = await performRoleLogin(page, selectedCred, targetBaseUrl);
+        if (login && login.ok === false) {
+          console.log(`   \x1b[31m[AUTH] Login role ${targetLookup} gagal: ${login.reason}\x1b[0m\n`);
+          await page.screenshot({ path: path.join(runDir, `LOGIN_${targetLookup}_failed.png`) }).catch(() => {});
+          for (const tc of batch.cases) {
+            const it = { id: tc.id, title: tc.title, action: tc.title, status: 'BLOCKED', priority: tc.priority || null, failure_category: 'environment', notes: `Login role ${targetLookup} gagal: ${login.reason}` };
+            results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it);
+          }
+          currentActiveRole = null;
+          continue;
+        }
       }
       currentActiveRole = targetLookup;
 
       for (let idx = 0; idx < batch.cases.length; idx++) {
         const tc = batch.cases[idx];
+        if (haltRun) {
+          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'environment', notes: 'Tidak dijalankan: run dihentikan user di dialog persetujuan.' };
+          results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); continue;
+        }
         console.log(`\x1b[36m[ROLE: ${batch.roleDisplay.toUpperCase()}] [RUN ${idx + 1}/${batch.cases.length}] ${tc.id}: ${tc.title}\x1b[0m`);
 
         // Dynamic URL navigation per testcase
         const urlRes = resolveTestCaseUrl(tc, targetBaseUrl);
+        if (urlRes.isOverride && urlRes.ok && !DOMAIN.check(urlRes.url).ok) {
+          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'environment', notes: `Target URL TC ditolak domain guard: ${DOMAIN.check(urlRes.url).reason}` };
+          results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); console.log(`   \x1b[33mBLOCKED — ${it.notes}\x1b[0m\n`); continue;
+        }
         if (urlRes.isOverride && urlRes.ok) {
           const currentUrl = page.url();
           if (currentUrl !== urlRes.url) {
@@ -545,84 +602,97 @@ async function executeUniversalSuite(testcaseMdPath) {
           }
         }
 
-    const hasBackendVerification = /database|db\b|webhook|endpoint|tabel\s+db|sql/i.test(tc.expected || '') ||
-                                   /database|db\b|webhook|endpoint/i.test((tc.steps || []).join(' '));
+    // ---- B0: eksekusi strict — tidak ada langkah/elemen yang dilewati diam-diam ----
+    const expectedLines = String(tc.expected || '').split('\n').map(l => l.replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').trim()).filter(Boolean);
+    const nonUiLines = expectedLines.filter(l => /^\[(API|DB|LOG|NETWORK|DATABASE)[^\]]*\]/i.test(l));
+    const uiLines = expectedLines.filter(l => !nonUiLines.includes(l));
+    const nonUiLayers = [...new Set(nonUiLines.map(l => l.match(/^\[([A-Z]+)/i)[1].toUpperCase()))];
+    const hasBackendVerification = nonUiLayers.includes('DB') || nonUiLayers.includes('DATABASE') ||
+                                   /database|tabel\s+db|\bsql\b/i.test(uiLines.join(' '));
 
     let scenarioPassed = true;
     let failureNote = '';
-    let isPartial = hasBackendVerification;
+    let blockedNote = '';
     let isMutationSkipped = false;
     let mutationSkipReason = '';
+    let stopRun = false;
     const capturedInputs = [];
+    const failShot = async (suffix) => {
+      const sName = `${tc.id}_${suffix}.png`;
+      await page.screenshot({ path: path.join(runDir, sName) }).catch(() => {});
+      evidenceFiles.push({ filename: sName, scenario: tc.id, timestamp: new Date().toLocaleTimeString() });
+    };
+    const fail = async (note, suffix = 'failed_step') => { scenarioPassed = false; failureNote = note; await failShot(suffix); };
 
-    // Check steps
     const steps = tc.steps || [];
-    for (const stepText of steps) {
-      console.log(`   - Step: ${stepText.slice(0, 70)}...`);
+    for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+      const stepText = String(steps[sIdx]).replace(/\{\{TAG\}\}/g, RUN_TAG);
+      console.log(`   - Step ${sIdx + 1}: ${stepText.slice(0, 70)}...`);
 
-      // Gate 4: Mutation Policy (selaras dengan mcp-server-browser-qa/src/policy.js)
-      //   mode: --mutation-mode=<safe|full|full_external> > --allow-mutation / ALLOW_MUTATION (= full) > .env QA_MUTATION_MODE > safe
+      // Gate 4 di runner: tidak ada TAG/plan lock -> mode selain safe berarti SETIAP langkah mutasi minta persetujuan user.
       const envX = loadEnv();
       const cliMode = ((process.argv.find(a => a.startsWith('--mutation-mode=')) || '').split('=')[1] || '').trim();
       const legacyAllow = process.env.ALLOW_MUTATION === 'true' || process.env.ALLOW_DESTRUCTIVE === 'true' ||
                           process.argv.includes('--allow-mutation') || process.argv.includes('--allow-destructive');
-      const mutationMode = ['safe', 'full', 'full_external'].includes(cliMode) ? cliMode
-        : legacyAllow ? 'full' : (['safe', 'full', 'full_external'].includes(envX.QA_MUTATION_MODE) ? envX.QA_MUTATION_MODE : 'safe');
-      const isFinancial = /(?:\bbayar\b|top\s*up|topup|checkout|potong\s*kuota|\bbeli\b|isi\s*saldo)/i.test(stepText);
-      const isExternal = /(?:\bkirim\b|\bbroadcast\b|\bbalas\b|\breply\b|\bsend\b)/i.test(stepText);
-      const isMutationAction = isFinancial || isExternal || /(?:aksi\s*massal|aktifkan|deaktifkan|hapus|delete|buat\s*baru|create|tambah\s*data|edit|ubah|update|simpan\s*perubahan)/i.test(stepText);
-      let mutationBlock = null;
-      if (isMutationAction) {
-        if (mutationMode === 'safe') mutationBlock = 'mode aman (safe) aktif — create/edit/delete tidak diizinkan';
-        else if (isFinancial && envX.QA_FINANCIAL_SANDBOX !== 'true') mutationBlock = 'aksi finansial selalu diblokir (set QA_FINANCIAL_SANDBOX=true hanya untuk payment sandbox)';
-        else if (isExternal && mutationMode !== 'full_external') mutationBlock = 'aksi kirim/broadcast menjangkau pihak luar — butuh mode full_external';
-      }
-
-      if (isMutationAction) {
-        if (mutationBlock) {
-          console.log(`     \x1b[33m[PARTIAL TEST - MUTATION SKIPPED] Langkah mutasi data dilewati: "${stepText}"\x1b[0m`);
-          console.log(`     Alasan: ${mutationBlock}. Skenario di-flag sebagai PARTIAL TEST.`);
+      const mutationMode = POLICY.MODES.includes(cliMode) ? cliMode : legacyAllow ? 'full' : 'safe';
+      const markerMut = /\[MUTATION(?::([a-z_]+))?\]/i.exec(stepText);
+      const hit = POLICY.classify(stepText.replace(/\[MUTATION[^\]]*\]/gi, ''));
+      const isNavStep = /^(?:akses\s*menu|navigasi|buka\s*halaman)\b/i.test(stepText.trim());
+      let category = markerMut ? (markerMut[1] || (hit && hit.category) || 'create') : (hit && !isNavStep ? hit.category : null);
+      if (category && hit && hit.category === 'session_end' && !markerMut) category = 'session_end';
+      if (category) {
+        let block = null;
+        if (category === 'session_end' && !markerMut) block = 'logout/keluar hanya bila langkah ditandai [MUTATION:session_end]';
+        else if (mutationMode === 'safe') block = 'mode aman (safe) aktif — create/edit/delete tidak diizinkan';
+        else if (category === 'financial' && envX.QA_FINANCIAL_SANDBOX !== 'true') block = 'aksi finansial selalu diblokir (set QA_FINANCIAL_SANDBOX=true hanya untuk payment sandbox)';
+        else if (category === 'external') block = 'kirim/broadcast tidak dijalankan runner CLI (penerima tidak bisa diverifikasi) — jalankan lewat MCP browser-qa-guard mode full_external';
+        if (!block) {
+          const dec = await BROKER.request({
+            kind: 'action', title: `Persetujuan mutasi — ${tc.id}`,
+            lines: [`Runner CLI meminta izin menjalankan langkah mutasi (mode ${mutationMode}).`, `TC: ${tc.id} — ${tc.title}`, `Langkah ${sIdx + 1}: ${stepText.slice(0, 200)}`, `Kategori: ${category}`, `TAG run: ${RUN_TAG}`, 'Runner CLI tidak memverifikasi TAG data — setujui hanya bila data yang disentuh memang data uji.'],
+            options: ['approve', 'reject', 'stop'], context: { tcId: tc.id, step: sIdx + 1, category },
+          });
+          approvalLog.push({ tcId: tc.id, step: sIdx + 1, category, decision: dec.decision, channel: dec.channel, at: dec.at, reason: dec.reason });
+          if (dec.decision === 'stop') { stopRun = true; block = 'user menghentikan run di dialog persetujuan'; }
+          else if (!dec.approved) block = `persetujuan user tidak diberikan (${dec.reason || dec.decision})`;
+          else console.log(`     \x1b[32m[MUTATION APPROVED] ${category} disetujui user via ${dec.channel}\x1b[0m`);
+        }
+        if (block) {
+          console.log(`     \x1b[33m[PARTIAL TEST - MUTATION SKIPPED] ${block}\x1b[0m`);
           isMutationSkipped = true;
-          mutationSkipReason = `Aksi mutasi data ("${stepText}") dilewati: ${mutationBlock}. Verifikasi lanjutan perlu dilakukan manual atau ulangi dengan mode yang sesuai.`;
-          const sName = `${tc.id}_partial_mutation.png`;
-          await page.screenshot({ path: path.join(runDir, sName) }).catch(() => {});
-          evidenceFiles.push({ filename: sName, scenario: tc.id, timestamp: new Date().toLocaleTimeString() });
+          mutationSkipReason = `Aksi mutasi (langkah ${sIdx + 1}: "${stepText.slice(0, 120)}") tidak dijalankan: ${block}.`;
+          await failShot('partial_mutation');
           break;
-        } else {
-          console.log(`     \x1b[32m[MUTATION PERMITTED] Mode ${mutationMode}: menjalankan aksi mutasi: "${stepText}"\x1b[0m`);
         }
       }
 
-      // Pattern 1: Navigation (100% Agnostic)
-      const navMatch = stepText.match(/(?:akses\s*menu|navigasi|buka\s*halaman)\s*([^\.]+)/i);
+      // Pattern 1: Navigation
+      const navMatch = stepText.match(/(?:akses\s*menu|navigasi(?:\s*ke)?|buka\s*halaman)\s*(.+?)\.?\s*$/i);
       if (navMatch) {
-        const targetMenu = navMatch[1].trim();
-        try {
-          if (targetMenu.startsWith('/') && targetBaseUrl) {
-            const destUrl = `${targetBaseUrl.replace(/\/$/, '')}${targetMenu}`;
-            console.log(`     [NAV] Direct navigasi URL relatif: ${destUrl}`);
-            await page.goto(destUrl, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-            await page.waitForTimeout(2500);
-          } else if (/^https?:\/\//i.test(targetMenu)) {
-            console.log(`     [NAV] Direct navigasi URL absolut: ${targetMenu}`);
-            await page.goto(targetMenu, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-            await page.waitForTimeout(2500);
-          } else {
-            // Natural language menu hierarchy: e.g. "DATA > Pelanggan > Daftar pelanggan"
-            const menuParts = targetMenu.split('>').map(p => p.trim());
-            console.log(`     [NAV] Navigasi hierarki menu: ${menuParts.join(' -> ')}`);
-            for (let mIdx = 0; mIdx < menuParts.length; mIdx++) {
-              const item = menuParts[mIdx].replace(/["\\]/g, '\\$&');
-              const menuLoc = page.locator(`span[role="link"]:has-text("${item}"), a:has-text("${item}"), button:has-text("${item}"), [role="menuitem"]:has-text("${item}"), li:has-text("${item}"), div:has-text("${item}")`).first();
-
-              if (await menuLoc.count() > 0 && await menuLoc.isVisible()) {
-                await menuLoc.click({ timeout: 5000 });
-                await page.waitForTimeout(1500);
-              }
-            }
+        const targetMenu = navMatch[1].trim().replace(/^["'`]|["'`]$/g, '');
+        if (targetMenu.startsWith('/') || /^https?:\/\//i.test(targetMenu)) {
+          const destUrl = targetMenu.startsWith('/') ? `${(targetBaseUrl || '').replace(/\/$/, '')}${targetMenu}` : targetMenu;
+          const dg = DOMAIN.check(destUrl);
+          if (!dg.ok) { blockedNote = `Navigasi ke ${dg.host || destUrl} ditolak domain guard: ${dg.reason}`; await failShot('domain_blocked'); break; }
+          console.log(`     [NAV] ${destUrl.replace(/^https?:\/\/[^/]+/, '')}`);
+          await page.goto(destUrl, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(e => console.warn(`     [NAV WARN] ${e.message}`));
+          await page.waitForTimeout(2500);
+          const after = DOMAIN.check(page.url());
+          if (!after.ok) { blockedNote = `Halaman berpindah ke luar staging setelah navigasi (${after.reason}).`; await failShot('domain_blocked'); break; }
+        } else {
+          const menuParts = targetMenu.split('>').map(p => p.trim()).filter(Boolean);
+          console.log(`     [NAV] Navigasi hierarki menu: ${menuParts.join(' -> ')}`);
+          let missing = null;
+          for (const part of menuParts) {
+            const item = part.replace(/["\\]/g, '\\$&');
+            const menuLoc = page.locator(`[role="menuitem"]:has-text("${item}"), nav a:has-text("${item}"), aside a:has-text("${item}"), a:has-text("${item}"), button:has-text("${item}"), span[role="link"]:has-text("${item}"), li:has-text("${item}")`).first();
+            if (await menuLoc.count() > 0 && await menuLoc.isVisible().catch(() => false)) {
+              await menuLoc.click({ timeout: 5000 }).catch(() => { missing = part; });
+              await page.waitForTimeout(1500);
+            } else missing = part;
+            if (missing) break;
           }
-        } catch (e) {
-          console.warn(`     [NAV WARNING] Gagal navigasi menu "${targetMenu}": ${e.message}`);
+          if (missing) { await fail(`Menu "${missing}" tidak ditemukan/tidak bisa diklik (navigasi ${menuParts.join(' > ')}). Cek locator (script) atau perubahan UI (product).`, 'menu_not_found'); break; }
         }
         continue;
       }
@@ -630,79 +700,45 @@ async function executeUniversalSuite(testcaseMdPath) {
       // Pattern 2: Checkbox / Checklist
       const checkMatch = stepText.match(/(?:tekan|klik|centang)\s*(?:box\s*)?(?:checklist|checkbox)(?:\s*pada\s*([^\.]+))?/i);
       if (checkMatch) {
-        try {
-          const chk = page.locator('input[type="checkbox"]:visible, [role="checkbox"]:visible, .ant-checkbox-input').first();
-          if (await chk.count() > 0) {
-            await chk.click({ timeout: 5000 });
-            await page.waitForTimeout(1000);
-          }
-        } catch (e) {
-          // Non-blocking checkbox attempt
-        }
+        const chk = page.locator('input[type="checkbox"]:visible, [role="checkbox"]:visible, .ant-checkbox-input').first();
+        if (await chk.count() === 0) { await fail('Checkbox tidak ditemukan pada halaman.', 'checkbox_not_found'); break; }
+        try { await chk.click({ timeout: 5000 }); await page.waitForTimeout(1000); } catch (e) { await fail(`Checkbox tidak bisa diklik: ${e.message.split('\n')[0]}`); break; }
         continue;
       }
 
       // Pattern 3: Select Dropdown
-      // e.g. "Klik dropdown filter 'Pilih sumber data' dan pilih opsi 'CTWA'"
       const dropdownMatch = stepText.match(/(?:dropdown|pilih)\s*(?:filter)?\s*["']([^"']+)["']\s*(?:dan\s*pilih\s*opsi\s*["']([^"']+)["']|.*?pilih\s*opsi\s*["']([^"']+)["'])/i);
       if (dropdownMatch) {
         const dropdownName = dropdownMatch[1] || 'dropdown';
         const optionName = dropdownMatch[2] || dropdownMatch[3];
-
-        try {
-          const ddBtn = await findButtonOrClickable(page, dropdownName);
-          if (ddBtn) {
-            await ddBtn.click();
-            await page.waitForTimeout(800);
+        const ddBtn = await findButtonOrClickable(page, dropdownName);
+        if (!ddBtn) { await fail(`Dropdown "${dropdownName}" tidak ditemukan.`, 'dropdown_not_found'); break; }
+        try { await ddBtn.click(); await page.waitForTimeout(800); } catch (e) { await fail(`Dropdown "${dropdownName}" tidak bisa dibuka: ${e.message.split('\n')[0]}`); break; }
+        if (optionName) {
+          const optionLoc = page.locator(`[role="option"]:has-text("${optionName}"), [role="menuitem"]:has-text("${optionName}"), li:has-text("${optionName}"), text="${optionName}"`).last();
+          if ((await optionLoc.count()) === 0) {
+            await fail(`DEFECT / MISSING OPTION: Opsi "${optionName}" tidak ditemukan pada dropdown "${dropdownName}".`, 'missing_option');
+            await page.keyboard.press('Escape').catch(() => {});
+            break;
           }
-
-          if (optionName) {
-            // Fast dropdown check (max 3s timeout)
-            const optionLoc = page.locator(`[role="option"]:has-text("${optionName}"), [role="menuitem"]:has-text("${optionName}"), div:has-text("${optionName}"), text="${optionName}"`).last();
-            const optionExists = (await optionLoc.count()) > 0;
-
-            if (!optionExists) {
-              scenarioPassed = false;
-              failureNote = `DEFECT / MISSING OPTION: Opsi "${optionName}" tidak ditemukan pada dropdown "${dropdownName}".`;
-              console.log(`     \x1b[31m✖ ${failureNote}\x1b[0m`);
-
-              const sName = `${tc.id}_missing_option.png`;
-              await page.screenshot({ path: path.join(runDir, sName) });
-              evidenceFiles.push({ filename: sName, scenario: tc.id, timestamp: new Date().toLocaleTimeString() });
-              await page.keyboard.press('Escape');
-              break;
-            } else {
-              await optionLoc.click({ timeout: 4000 });
-              await page.waitForTimeout(2000);
-            }
-          }
-        } catch (e) {
-          scenarioPassed = false;
-          failureNote = `Dropdown interaction error: ${e.message}`;
-          break;
+          try { await optionLoc.click({ timeout: 4000 }); await page.waitForTimeout(2000); } catch (e) { await fail(`Opsi "${optionName}" tidak bisa dipilih: ${e.message.split('\n')[0]}`); break; }
         }
         continue;
       }
 
       // Pattern 4: Input / Fill
-      // e.g. "Pada input pencarian 'Cari nomor atau nama', masukkan kata kunci 'Dino'"
       const inputMatch = stepText.match(/(?:input|field|pencarian|masukkan)\s*["']?([^"']*)["']?,\s*(?:masukkan|ketik|input)\s*(?:kata\s*kunci|nomor|string)?\s*["']([^"']+)["']/i);
       if (inputMatch) {
-        const inputHint = inputMatch[1] || 'pencarian';
+        const inputHint = (inputMatch[1] || '').trim() || 'pencarian';
         const valToFill = inputMatch[2];
+        const inp = await findInput(page, inputHint);
+        if (!inp) { await fail(`Field "${inputHint}" tidak ditemukan.`, 'field_not_found'); break; }
         try {
-          const inp = await findInput(page, inputHint);
           await inp.fill(valToFill);
           capturedInputs.push({ field: inputHint, value: valToFill });
-          if (/tekan\s*enter/i.test(stepText)) {
-            await inp.press('Enter');
-          }
+          if (/tekan\s*enter/i.test(stepText)) await inp.press('Enter');
           await page.waitForTimeout(2000);
-        } catch (e) {
-          scenarioPassed = false;
-          failureNote = `Input error on "${inputHint}": ${e.message}`;
-          break;
-        }
+        } catch (e) { await fail(`Input error pada "${inputHint}": ${e.message.split('\n')[0]}`); break; }
         continue;
       }
 
@@ -710,53 +746,77 @@ async function executeUniversalSuite(testcaseMdPath) {
       const clickMatch = stepText.match(/(?:klik|tekan)\s*(?:tombol|button|link)?\s*["']([^"']+)["']/i);
       if (clickMatch) {
         const btnText = clickMatch[1];
-        try {
-          const btn = await findButtonOrClickable(page, btnText);
-          if (btn) {
-            await btn.click({ timeout: 5000 });
-            await page.waitForTimeout(2000);
-          }
-        } catch (e) {
-          scenarioPassed = false;
-          failureNote = `Click error on "${btnText}": ${e.message}`;
-          break;
-        }
+        const btn = await findButtonOrClickable(page, btnText);
+        if (!btn) { await fail(`Tombol/link "${btnText}" tidak ditemukan.`, 'button_not_found'); break; }
+        try { await btn.click({ timeout: 5000 }); await page.waitForTimeout(2000); } catch (e) { await fail(`Klik "${btnText}" gagal: ${e.message.split('\n')[0]}`); break; }
         continue;
       }
+
+      // Tidak ada pola yang cocok -> BLOCKED (script), bukan dilewati diam-diam
+      blockedNote = `Langkah ${sIdx + 1} tidak dikenali runner CLI: "${stepText.slice(0, 120)}". Jalankan TC ini lewat MCP browser-qa-guard (plan) atau tulis ulang langkah (mis. Klik tombol "X" / Pada field "Y", masukkan "Z" / Akses menu A > B).`;
+      await failShot('step_unrecognized');
+      break;
+    }
+
+    // ---- Verifikasi Expected [UI] (teks teramati dalam tanda kutip) ----
+    const expectNotes = [];
+    let verified = 0; const unverifiedLines = [];
+    if (scenarioPassed && !blockedNote && !isMutationSkipped) {
+      for (const line of uiLines) {
+        const quotes = [...line.matchAll(/["“”]([^"“”]{1,120})["“”]/g)].map(m => ({ q: m[1].trim(), idx: m.index, end: m.index + m[0].length }));
+        if (!quotes.length) { unverifiedLines.push(line); continue; }
+        for (let qi = 0; qi < quotes.length; qi++) {
+          const { q, idx, end } = quotes[qi];
+          // Jendela negasi hanya sampai tanda kutip berikutnya (agar "A" tampil dan "B" tidak tampil tidak tertukar)
+          const nextStart = qi + 1 < quotes.length ? quotes[qi + 1].idx : line.length;
+          const prevEnd = qi > 0 ? quotes[qi - 1].end : 0;
+          const after = line.slice(end, Math.min(nextStart, end + 35));
+          const before = line.slice(Math.max(prevEnd, idx - 25), idx);
+          const around = `${before} ${after}`;
+          const negative = /(tidak|tak)\s+(tampil|muncul|terlihat|ada|boleh)|hilang|not\s+(be\s+)?(shown|visible|displayed)|disappear/i.test(after) ||
+                           /(tidak|tak)\s+(menampilkan|ada)\s*$/i.test(before);
+          if (q.startsWith('/') && /url|halaman|path/i.test(around)) {
+            const okUrl = page.url().includes(q);
+            if (!okUrl) { await fail(`Expected tidak terpenuhi: URL tidak memuat "${q}".`, 'expected_failed'); break; }
+            verified++; continue;
+          }
+          const loc = page.getByText(q, { exact: false });
+          if (negative) {
+            await page.waitForTimeout(800);
+            const vis = await loc.first().isVisible().catch(() => false);
+            if (vis) { await fail(`Expected tidak terpenuhi: teks "${q}" seharusnya TIDAK tampil, tetapi tampil.`, 'expected_failed'); break; }
+          } else {
+            const vis = await loc.first().waitFor({ state: 'visible', timeout: 6000 }).then(() => true).catch(() => false);
+            if (!vis) { await fail(`Expected tidak terpenuhi: teks "${q}" tidak tampil di halaman.`, 'expected_failed'); break; }
+          }
+          verified++;
+        }
+        if (!scenarioPassed) break;
+      }
+      if (nonUiLayers.length) expectNotes.push(`Layer ${nonUiLayers.join('/')}: NOT IN SCOPE run UI (validasi lewat skill DB/API bila diperlukan).`);
     }
 
     // Capture Evidence Screenshot
     const sName = `${tc.id}_result.png`;
-    const sPath = path.join(runDir, sName);
-    await page.screenshot({ path: sPath }).catch(() => {});
+    await page.screenshot({ path: path.join(runDir, sName) }).catch(() => {});
     evidenceFiles.push({ filename: sName, scenario: tc.id, timestamp: new Date().toLocaleTimeString() });
 
-    // Determine Status
-    let status = 'PASSED';
-    if (!scenarioPassed) {
-      status = 'FAILED';
-    } else if (isMutationSkipped) {
-      status = 'PARTIAL TEST WITH REASON';
-    } else if (isPartial) {
-      status = 'PARTIAL TEST WITH REASON';
-    }
-
-    let notes = '';
-    if (!scenarioPassed) {
-      notes = failureNote;
-    } else if (isMutationSkipped) {
-      notes = `PARTIAL TEST: ${mutationSkipReason}`;
-    } else if (isPartial) {
-      notes = 'UI interaksi sukses. Verifikasi backend/database (DB persistence/webhook) perlu dilanjutkan manual oleh QA.';
-    } else {
-      notes = 'Semua langkah UI dan ekspektasi tampilan berhasil diverifikasi.';
-    }
+    // Determine Status (standar status-verdict-evidence §1)
+    let status; let notes;
+    if (!scenarioPassed) { status = 'FAILED'; notes = failureNote; }
+    else if (blockedNote) { status = 'BLOCKED'; notes = blockedNote; }
+    else if (isMutationSkipped) { status = 'PARTIAL TEST WITH REASON'; notes = `PARTIAL TEST: ${mutationSkipReason}`; }
+    else if (!uiLines.length) { status = 'PARTIAL TEST WITH REASON'; notes = 'Tidak ada Expected [UI] — tidak ada yang bisa diverifikasi di run UI.'; }
+    else if (!verified) { status = 'PARTIAL TEST WITH REASON'; notes = 'Langkah UI berjalan, tetapi Expected [UI] tidak memuat teks teramati dalam tanda kutip — tidak bisa diverifikasi otomatis; cek screenshot.'; }
+    else if (unverifiedLines.length) { status = 'PASSED (LOW CONFIDENCE)'; notes = `${verified} assertion teks lulus; ${unverifiedLines.length} baris expected tanpa teks teramati belum diverifikasi: ${unverifiedLines.map(l => l.slice(0, 60)).join(' | ')}`; }
+    else { status = 'PASSED'; notes = `${verified} assertion teks Expected [UI] lulus.`; }
+    if (expectNotes.length) notes += ` ${expectNotes.join(' ')}`;
 
     const tcResultItem = {
       id: tc.id,
       title: tc.title,
       priority: tc.priority || null,
-      failure_category: status === 'FAILED' ? null : undefined, // diisi reviewer (M5); kosong = dianggap product
+      failure_category: status === 'FAILED' ? null : status === 'BLOCKED' ? 'script' : undefined, // FAILED diisi reviewer (M5)
       action: steps.length ? steps[steps.length - 1] : tc.title,
       status: status,
       notes: notes
@@ -765,7 +825,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     results.push(tcResultItem);
     groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(tcResultItem);
 
-    if (isPartial && scenarioPassed) {
+    if (hasBackendVerification && (status.startsWith('PASSED'))) {
       partialContextList.push({
         id: tc.id,
         title: tc.title,
@@ -775,7 +835,9 @@ async function executeUniversalSuite(testcaseMdPath) {
       });
     }
 
-    console.log(`   Status: ${status === 'PASSED' ? '\x1b[32mPASSED\x1b[0m' : (status === 'FAILED' ? '\x1b[31mFAILED\x1b[0m' : '\x1b[33mPARTIAL TEST\x1b[0m')}\n`);
+    if (stopRun) { haltRun = true; }
+
+    console.log(`   Status: ${status.startsWith('PASSED') ? '\x1b[32m' : status === 'FAILED' ? '\x1b[31m' : '\x1b[33m'}${status}\x1b[0m — ${String(notes).slice(0, 160)}\n`);
   }
 }
 
@@ -832,7 +894,7 @@ async function executeUniversalSuite(testcaseMdPath) {
   const reportPayload = {
     feature_name: baseFileName.replace(/test-cases-?/i, '').replace(/_/g, ' ').toUpperCase(),
     environment: env.E2E_ENV || 'Staging',
-    base_url: page.url(),
+    base_url: (() => { try { return new URL(page.url()).pathname; } catch { return '-'; } })(),
     testcase_file: testcaseMdPath,
     evidence_dir: runDir,
     timestamp: new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
@@ -851,6 +913,8 @@ async function executeUniversalSuite(testcaseMdPath) {
     review_status: 'DRAFT',
     recommendation_reason: verdictSummary(VERDICT) + (charterFails.length ? ` Charter FAIL: ${charterFails.join(', ')} (konfirmasi screenshot).` : ''),
     roles: groupedRolesForReport,
+    scope_statement: `Scope run: layer UI web untuk ${results.filter(r => !/SKIP|NOT IN SCOPE/.test(r.status)).length} dari ${results.length} TC, environment ${env.E2E_ENV || 'staging'}. Layer API/DB/LOG: NOT IN SCOPE (runner UI).`,
+    mutation: { mode_requested: ((process.argv.find(a => a.startsWith('--mutation-mode=')) || '').split('=')[1] || (process.argv.includes('--allow-mutation') ? 'full' : 'safe')), tag: RUN_TAG, approvals: approvalLog, note: 'Runner CLI: setiap langkah mutasi pada mode selain safe membutuhkan persetujuan user lewat dialog.' },
     exploratory_scenarios: exploratoryScenarios,
     evidence_files: evidenceFiles
   };

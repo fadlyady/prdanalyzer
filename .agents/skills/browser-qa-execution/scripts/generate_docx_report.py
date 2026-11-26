@@ -283,6 +283,36 @@ def create_report(data_json_path, output_docx_path):
 
             doc.add_paragraph().paragraph_format.space_after = Pt(8)
 
+    # Kepatuhan plan, persetujuan mutasi, network guard (bila ada) — Gate 4/7
+    extra = []
+    if data.get("scope_statement"):
+        extra.append(("Pernyataan scope", data["scope_statement"]))
+    if data.get("run_validity"):
+        extra.append(("Validitas run", data["run_validity"] + (" — ada pelanggaran plan/guard; verdict ditahan sampai review" if data["run_validity"] == "INVALID" else "")))
+    pc = data.get("plan_conformance")
+    if pc:
+        extra.append(("Plan terkunci", f"{pc.get('plan')} (sha {pc.get('sha')}) disetujui {pc.get('approved_by')}; mode {pc.get('mode')}, persetujuan {pc.get('granularity')}"))
+        extra.append(("Pelanggaran plan", "; ".join(pc.get("violations") or []) or "tidak ada"))
+    mu = data.get("mutation") or {}
+    if mu:
+        if "executed" in mu:
+            extra.append(("Mutasi", f"dijalankan {mu.get('executed', 0)}, disetujui user {mu.get('approved', 0)}, diblokir {mu.get('blocked', 0)}"))
+        elif mu.get("approvals") is not None:
+            extra.append(("Mutasi (runner CLI)", f"mode {mu.get('mode_requested')}, TAG {mu.get('tag')}, keputusan user: {len(mu.get('approvals') or [])}"))
+    ng = data.get("network_guard")
+    if ng:
+        extra.append(("Network guard", f"mode {ng.get('mode')}: diblokir {ng.get('blocked', 0)}, tak terduga {ng.get('unexpected', 0)}, POST tercatat {ng.get('postObserved', 0)}, respons gagal {ng.get('failedResponses', 0)}, console error {ng.get('consoleErrors', 0)}"))
+    if extra:
+        h_g = doc.add_heading(level=1)
+        r_g = h_g.add_run("Guard, Persetujuan & Kepatuhan Plan")
+        r_g.font.name = "Arial"
+        r_g.font.bold = True
+        t_g = doc.add_table(rows=len(extra), cols=2)
+        for i_g, (k_g, v_g) in enumerate(extra):
+            t_g.rows[i_g].cells[0].text = k_g
+            t_g.rows[i_g].cells[1].text = str(v_g)
+        doc.add_paragraph()
+
     # 5. Mandatory Exploratory Testing Scenarios (5 Scenarios)
     sec3 = doc.add_heading(level=1)
     r3 = sec3.add_run("3. Additional Exploratory Testing Scenarios (Charters)")
