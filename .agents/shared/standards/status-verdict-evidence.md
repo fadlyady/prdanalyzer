@@ -7,12 +7,12 @@
 | `PASSED` | Semua layer dalam scope tervalidasi, confidence tinggi | positif |
 | `PASSED (LOW CONFIDENCE)` | Lolos via fuzzy/koordinat/penilaian visual | P1/P2 → maks. Conditional |
 | `PARTIAL TEST WITH REASON` | Layer dalam scope dicoba tetapi tidak tuntas (mutasi diblokir, locator ambigu); sebut layernya | P1/P2 → maks. Conditional |
-| `FAILED` | Expected tidak terpenuhi; wajib `failure_category`: product / script / environment / data | hanya `product` = defect |
-| `BLOCKED` | Q-PM terbuka, asumsi, data/akun belum siap, binding belum ada, environment down | P1/P2 → maks. Conditional |
+| `FAILED` | TC **dijalankan** dan Expected tidak terpenuhi; wajib `failure_category`: product / script / environment / data | hanya `product` = defect |
+| `BLOCKED` | TC **tidak dijalankan / tidak selesai**: Q-PM terbuka, asumsi, data/akun belum siap, binding belum ada, environment down (target tak bisa diakses, browser putus), login gagal / akun tidak bisa dipastikan, langkah tak dikenali, navigasi tak sampai | P1/P2 → maks. Conditional |
 | `NOT IN SCOPE` | Layer/TC sengaja tidak dipilih untuk run ini | tidak; tercatat di scope |
 | `SKIP WITH REASON` | Dikeluarkan atas keputusan user (mis. platform belum didukung) | tidak; tercatat |
 
-FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
+Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta alasan). FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
 
 ## 2. Pernyataan scope (wajib di setiap laporan)
 

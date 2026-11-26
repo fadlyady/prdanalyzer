@@ -34,6 +34,8 @@ const broker = new ApprovalBroker(credentialVault.readRawEnv());
 const netGuard = new NetworkGuard(credentialVault.readRawEnv());
 const recorder = new RunRecorder();
 const browserManager = new BrowserManager({ cdpPort: 9222 });
+// Setiap sesi terisolasi baru (per akun) langsung dipasangi network guard
+browserManager.onNewContext = (ctx) => netGuard.attach(ctx, () => mutationGuard.mode);
 let planLock = null;
 const approvedScopes = new Set(); // TC yang mutasinya disetujui user lewat pilihan "semua mutasi TC ini" (tanpa plan)
 
@@ -162,8 +164,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: { type: 'object', properties: {
         urlVar: { type: 'string', description: 'Nama variabel URL di file rahasia profil (disarankan)' },
         targetUrl: { type: 'string', description: 'URL target staging (legacy; host akan terlihat oleh AI)' },
-        autoLaunch: { type: 'boolean', default: true }, selectedTabId: { type: 'string', description: 'ID tab CDP dari qa_check_browser_state' },
-        cleanExtraTabs: { type: 'boolean', default: false, description: 'Tutup tab lain (opt-in; hanya bila user setuju)' },
+        autoLaunch: { type: 'boolean', default: true }, selectedTabId: { type: 'string', description: '(diabaikan) tab yang ada tidak dipakai — selalu sesi terisolasi' },
+        cleanExtraTabs: { type: 'boolean', default: false, description: 'Tutup tab tambahan di sesi milik server ini (tab user/run lain tidak disentuh)' },
         featureName: { type: 'string', description: 'Nama fitur (folder run evidence)' } } },
     },
     { name: 'qa_list_available_roles', description: 'Gate 3: Daftar role di file rahasia profil dengan username tersamar & password tidak pernah ditampilkan. hasAmbiguity=true -> tanya user suffix mana.', inputSchema: { type: 'object', properties: {} } },
@@ -231,8 +233,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: { type: 'object', properties: { planPath: { type: 'string' }, featureName: { type: 'string' } }, required: ['planPath'] },
     },
     { name: 'qa_plan_status', description: 'Gate 7: Kepatuhan plan sejauh ini (langkah direncanakan/dijalankan/diblokir/pelanggaran).', inputSchema: { type: 'object', properties: {} } },
-    { name: 'qa_reset_session', description: 'Gate 6: Bersihkan cookies & storage saat berganti role (mode, TAG, dan kunci plan dipertahankan).', inputSchema: { type: 'object', properties: {} } },
-    { name: 'qa_close_browser', description: 'Post-flight: tulis plan_conformance.json, network_signals.json, ringkasan ledger; reset izin mutasi ke safe; tutup Chrome bila diluncurkan oleh server (Chrome milik user hanya diputus).', inputSchema: { type: 'object', properties: {} } },
+    { name: 'qa_reset_session', description: 'Gate 6: Buang sesi aktif dan buka sesi terisolasi kosong baru (mode, TAG, dan kunci plan dipertahankan). Berganti role cukup qa_login_role (sesi terpisah per akun).', inputSchema: { type: 'object', properties: {} } },
+    { name: 'qa_close_browser', description: 'Post-flight: tulis plan_conformance.json, network_signals.json, ringkasan ledger; reset izin mutasi ke safe; tutup semua sesi terisolasi milik server (login tidak tertinggal); Chrome ditutup bila diluncurkan server ini atau sudah idle — tab lain yang berisi halaman (aplikasi/run lain) tidak disentuh.', inputSchema: { type: 'object', properties: {} } },
   ],
 }));
 
@@ -243,7 +245,7 @@ H.qa_check_browser_state = async () => {
   const tabs = isAlive ? await browserManager.getOpenTabs() : [];
   reloadPolicy();
   return json({ cdpActive: isAlive, tabs: tabs.map(t => ({ id: t.id, title: maskText(t.title).slice(0, 60), ...urlInfo(t.url), staging: domainGuard.check(t.url).ok })),
-    approvalChannel: broker.status(), message: isAlive ? 'Tanyakan user tab mana yang dipakai (atau buka tab baru) sebelum qa_init_browser.' : 'Chrome belum aktif; qa_init_browser akan meluncurkannya.' });
+    approvalChannel: broker.status(), message: isAlive ? 'Tab yang ada TIDAK dipakai (bisa milik aplikasi/run lain): qa_init_browser membuka sesi terisolasi sendiri, dan qa_login_role membuka sesi terisolasi per akun.' : 'Chrome belum aktif; qa_init_browser akan meluncurkannya.' });
 };
 
 H.qa_init_browser = async (args) => {
@@ -258,11 +260,11 @@ H.qa_init_browser = async (args) => {
   if (autoLaunch) await browserManager.launchChrome(targetUrl);
   const conn = await browserManager.connect(targetUrl, selectedTabId);
   if (cleanExtraTabs) await browserManager.cleanExtraTabs();
-  await netGuard.attach(browserManager.context, () => mutationGuard.mode);
   if (featureName) ensureRun(featureName);
   recorder.meta({ executor: 'browser-qa-guard', alias: env.QA_ACTIVE_PROFILE || null, environment: env.E2E_ENV || 'staging', feature: featureName || browserManager.evidenceFeature || null, started_at: new Date().toISOString(), mutation_mode: mutationGuard.mode, network_guard: netGuard.mode });
   return json({ status: 'READY', ...urlInfo(conn.currentUrl), pageTitle: maskText(conn.title), domainCheck: { ok: domainGuard.check(conn.currentUrl || targetUrl).ok },
     mutationPolicy: mutationGuard.summary(), networkGuard: netGuard.summary(), approvalChannel: broker.status(), planLocked: Boolean(planLock),
+    session: { isolated: true, note: conn.tabIdIgnored ? 'selectedTabId diabaikan: tab yang ada tidak dipakai.' : 'Sesi terisolasi (tanpa cookie/login sebelumnya). Login per akun lewat qa_login_role (sesi terpisah per akun).' },
     message: 'Browser siap. Tampilkan mutationPolicy & approvalChannel ke user sebelum eksekusi.' });
 };
 
@@ -305,12 +307,24 @@ H.qa_login_role = async (args) => {
   if (!suffix && roles && roles.hasAmbiguity) return json({ status: 'NEEDS_DECISION', role, reason: `Role ${role} punya ${roles.count} kredensial — tanyakan user lalu panggil ulang dengan suffix.`, options: roles.options.map(o => ({ suffix: o.suffix, maskedUsername: o.maskedUsername })) });
   const creds = credentialVault.getCredentialsForRole(role, suffix);
   if (!creds || !creds.username) return json({ status: 'MISSING_CREDENTIAL', reason: `Kredensial role "${role}"${suffix ? ` (suffix ${suffix})` : ''} tidak ada di file rahasia profil.` }, true);
+  // Satu sesi terisolasi per akun: berganti role = berganti sesi, tidak pernah memakai login akun lain.
+  const sessionKey = `${String(role).toLowerCase()}:${creds.key}`;
+  const existing = browserManager.sessions.get(sessionKey);
+  if (existing && existing.loggedIn && !existing.page.isClosed()) {
+    await browserManager.openSession(sessionKey);
+    recorder.action({ tool: 'login', role, key: creds.key, status: 'SESSION_SWITCH' });
+    return json({ status: 'LOGIN_OK', verified: true, reused: true, role, keyUsed: creds.key, sessionKey, ...urlInfo(browserManager.activePage.url()), note: 'Beralih ke sesi terisolasi akun ini (login sudah diverifikasi sebelumnya di run ini).' });
+  }
+  if (!browserManager.browser) return json({ status: 'ERROR', reason: 'Browser belum siap — panggil qa_init_browser dulu.' }, true);
+  await browserManager.openSession(sessionKey, { fresh: true });
   const page = needPage();
+  const base = baseUrl(env);
+  if (base) await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
   const uSel = usernameSelector || 'input[type="email"], input[name="username"], input[name="email"], input[id="username"], input[id="email"], input[autocomplete="username"]';
   const pSel = passwordSelector || 'input[type="password"], input[name="password"], input[id="password"]';
   const sSel = submitSelector || 'button[type="submit"], button:has-text("Login"), button:has-text("Masuk"), button:has-text("Sign in"), input[type="submit"]';
   try { await page.waitForSelector(uSel, { timeout: 10000 }); }
-  catch { return json({ status: 'LOGIN_FAILED', verified: true, reason: 'Form login tidak ditemukan (sudah login? cek qa_snapshot) — isi usernameSelector bila form berbeda.', ...urlInfo(page.url()) }); }
+  catch { return json({ status: 'LOGIN_FAILED', verified: true, sessionKey, reason: 'Form login tidak muncul di sesi baru (sesi selalu kosong): aplikasi login otomatis atau form berbeda — akun yang aktif tidak bisa dipastikan. Isi usernameSelector bila form berbeda; TC terkait BLOCKED.', ...urlInfo(page.url()) }); }
   netGuard.allowWindow(15000, 'login');
   await page.locator(uSel).first().fill(creds.username);
   await page.locator(pSel).first().fill(creds.password);
@@ -327,7 +341,8 @@ H.qa_login_role = async (args) => {
   netGuard.closeWindows();
   const errText = ok ? '' : await page.locator('[role="alert"], .error, [class*="error"], .ant-message, .toast').first().innerText({ timeout: 1000 }).catch(() => '');
   recorder.action({ tool: 'login', role, key: creds.key, status: ok ? 'LOGIN_OK' : 'LOGIN_FAILED' });
-  return json({ status: ok ? 'LOGIN_OK' : 'LOGIN_FAILED', verified: true, role, keyUsed: creds.key, username: creds.username.slice(0, 2) + '***', ...urlInfo(page.url()),
+  if (ok) { const ss = browserManager.currentSession; ss.loggedIn = true; ss.account = creds.key; ss.role = String(role).toLowerCase(); }
+  return json({ status: ok ? 'LOGIN_OK' : 'LOGIN_FAILED', verified: true, role, keyUsed: creds.key, sessionKey, username: creds.username.slice(0, 2) + '***', ...urlInfo(page.url()),
     reason: ok ? undefined : `Masih di halaman login / indikator sukses tidak muncul${errText ? ` (pesan: ${maskText(errText).slice(0, 100)})` : ''}. Status TC terkait: BLOCKED (environment/data).` });
 };
 
@@ -569,7 +584,8 @@ H.qa_record_result = async (args) => {
   const warn = status === 'FAILED' && !args.failure_category ? 'failure_category kosong -> dianggap product sampai direview (M5).' : undefined;
   const planCase = planLock ? planLock.cases.get(tcId) : null;
   const rec = recorder.record({ id: tcId, title: args.title || planCase?.title || '', priority: args.priority || planCase?.priority || null, status, failure_category: args.failure_category || (status === 'FAILED' ? null : undefined),
-    layers: args.layers, notes: maskText(args.notes || ''), evidence: args.evidence || [], role: planCase?.role });
+    layers: args.layers, notes: maskText(args.notes || ''), evidence: args.evidence || [], role: planCase?.role,
+    account: browserManager.currentSession?.account || null }); // akun (nama variabel, bukan nilai) yang menjalankan TC
   const scope = planLock ? [...planLock.cases.values()].filter(c => c.kind === 'tc').map(c => c.id) : null;
   return json({ status: 'RECORDED', result: rec, warning: warn, progress: scope ? { recorded: recorder.results.filter(r => scope.includes(r.id)).length, total: scope.length, missing: scope.filter(id => !recorder.results.some(r => r.id === id)) } : { recorded: recorder.results.length } });
 };

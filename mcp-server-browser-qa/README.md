@@ -20,17 +20,17 @@ Saat menjalankan pengujian UI staging dengan AI, pendekatan berbasis prompt bias
 
 | QA Gate | Tantangan di Prompt-Only | Solusi Deterministik MCP Tool |
 | :--- | :--- | :--- |
-| **Gate 2: Target URL & Tab Protection** | AI bisa salah navigasi ke tab produksi atau URL asing. | `qa_check_browser_state` & `qa_init_browser`: Menerapkan `DomainGuard` whitelist dan menutup tab sisa pengujian lain. |
+| **Gate 2: Target URL & Tab Protection** | AI bisa salah navigasi ke tab produksi/aplikasi lain atau memakai sesi login lain. | `qa_check_browser_state` & `qa_init_browser`: `DomainGuard` allowlist; tab yang ada **tidak dipakai** — server bekerja di sesi terisolasi sendiri (browser context baru, kosong). |
 | **Gate 3: Credential Verification & Zero Leak** | Password staging terbaca di prompt chat. | `qa_list_available_roles` & `qa_login_role`: Password diinjeksi langsung ke DOM form browser dari server lokal; **password tidak pernah dikirim ke LLM**. |
 | **Gate 4: Pre-flight Action Permission** | AI bisa lupa konfirmasi izin mutasi sebelum create/edit/delete. | `qa_set_mutation_permission` & `qa_execute_action`: Jika `allow_mutation = false`, selector bertema destruktif otomatis diblokir di runtime dan menghasilkan status `PARTIAL TEST WITH REASON`. |
 | **Gate 5: Transparent Status Flagging** | Penamaan status dan screenshot tidak konsisten. | `qa_assert_element` & `qa_capture_evidence`: Otomatis menyimpan screenshot ke `browser-execution/automate-result/run_<Feature>_<timestamp>/` dengan format standar. |
-| **Gate 6: RBAC Session Reset** | Cookies akun sebelumnya menempel dan mencemari pengujian role berikutnya. | `qa_reset_session`: Pembersihan menyeluruh pada cookies, localStorage, dan sessionStorage antar role. |
+| **Gate 6: RBAC Session Isolation** | Login akun sebelumnya terbawa ke pengujian role berikutnya. | `qa_login_role` membuka **sesi terisolasi per akun** (cookie/storage terpisah); ganti role = ganti sesi. `qa_reset_session` membuang sesi aktif → sesi kosong baru. |
 
 ---
 
 ## 3. Daftar Tools yang Disediakan
 
-1. `qa_check_browser_state`: Memeriksa port CDP 9222 dan mendaftar tab terbuka.
+1. `qa_check_browser_state`: Memeriksa port CDP 9222 dan mendaftar tab terbuka (informasi saja — tab yang ada tidak dipakai).
 2. `qa_init_browser`: Membuka/menyambungkan Chrome dengan `--start-maximized` dan validasi URL domain.
 3. `qa_list_available_roles`: Mendeteksi role dari `.env` dengan password 100% ter-masking.
 4. `qa_set_mutation_permission`: Mengaktifkan/menonaktifkan Safe Mode mutasi data.
@@ -38,7 +38,7 @@ Saat menjalankan pengujian UI staging dengan AI, pendekatan berbasis prompt bias
 6. `qa_execute_action`: Eksekusi aksi klik/ketik/pilih dengan interceptor mutasi otomatis.
 7. `qa_assert_element`: Evaluasi status UI (visible, hidden, contains_text, url_contains).
 8. `qa_capture_evidence`: Pengambilan screenshot evidence terstruktur per langkah.
-9. `qa_reset_session`: Isolasi session storage antar pergantian role RBAC.
+9. `qa_reset_session`: Buang sesi aktif dan buka sesi terisolasi kosong (ganti role cukup `qa_login_role`).
 10. `qa_close_browser`: Penutupan browser yang bersih setelah pengujian selesai.
 
 ---

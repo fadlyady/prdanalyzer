@@ -599,8 +599,9 @@ async function performRoleLogin(page, credential, targetBaseUrl) {
     console.log(`\x1b[32m[AUTH] Login berhasil.\x1b[0m`);
     return { ok: true };
   } else {
-    console.log(`\x1b[32m[AUTH] Sesi aktif terdeteksi (${page.url().replace(/^https?:\/\/[^/]+/, '')}).\x1b[0m`);
-    return { ok: true, reused: true };
+    // Sesi selalu baru & kosong: tanpa form login berarti aplikasi login otomatis (SSO perangkat / sesi di luar context)
+    // -> akun yang aktif TIDAK bisa dipastikan sama dengan kredensial terpilih. Jangan diterima.
+    return { ok: false, reason: `form login tidak muncul di sesi baru (halaman ${page.url().replace(/^https?:\/\/[^/]+/, '') || '-'}): akun yang aktif tidak bisa dipastikan sesuai kredensial terpilih` };
   }
 }
 
@@ -740,7 +741,11 @@ async function executeUniversalSuite(testcaseMdPath) {
   }
 
   let browser;
-  let browserCtx = null; let browserPage = null; let runTargetUrl = null; // untuk pembersihan sesi di akhir run
+  const runContexts = [];        // context terisolasi milik run ini (ditutup di akhir)
+  let launchedByRunner = false;   // Chrome QA diluncurkan oleh runner ini
+  const results = [];
+  const evidenceFiles = [];
+  let haltReason = 'run dihentikan user di dialog persetujuan';
   try {
     // 1. Periksa apakah browser sudah terbuka sebelumnya
     const isAlreadyOpen = await checkCDPAlive();
@@ -753,7 +758,8 @@ async function executeUniversalSuite(testcaseMdPath) {
       });
     } else {
       // Browser belum terbuka: luncurkan Chrome otomatis dengan target URL (jika ada)
-      await ensureBrowserOpen(targetBaseUrl);
+      await ensureBrowserOpen(null); // tab awal kosong; sesi uji selalu di context terisolasi
+      launchedByRunner = true;
     }
 
     // 2. Hubungkan client Playwright melalui CDP (port 9222)
@@ -767,64 +773,35 @@ async function executeUniversalSuite(testcaseMdPath) {
     }
     browser = await chromium.connectOverCDP(CDP_URL);
 
-    const context = browser.contexts()[0];
-    const initialPages = context.pages();
-    let page;
+    // ISOLASI SESI: runner TIDAK memakai tab/sesi yang sudah ada di Chrome QA (bisa milik aplikasi/run lain).
+    // Setiap akun (role) mendapat browser context baru yang terisolasi — cookie, storage, dan cache terpisah,
+    // selalu kosong di awal (mirip jendela incognito) — dan ditutup setelah batch role selesai.
+    if (tabIndexArg || tabUrlArg || isNewTab) console.log(`\x1b[33m[TAB] --tab-index/--tab-url/--new-tab diabaikan: runner selalu memakai tab sendiri di sesi terisolasi.\x1b[0m`);
+    const openIsolatedSession = async (label) => {
+      const ctx = await browser.newContext({ viewport: null });
+      runContexts.push(ctx);
+      const p = await ctx.newPage();
+      console.log(`\x1b[34m[SESSION] Sesi terisolasi baru untuk ${label} (tanpa cookie/login/cache sebelumnya).\x1b[0m`);
+      return { ctx, page: p };
+    };
+    let context = null;
+    let page = null;
 
-    if (isNewTab || initialPages.length === 0) {
-      console.log(`\x1b[34m[TAB RESOLUTION] Membuka tab baru untuk pengujian...\x1b[0m`);
-      page = await context.newPage();
-    } else if (tabIndexArg) {
-      const idx = parseInt(tabIndexArg.split('=')[1], 10);
-      page = initialPages[idx] || initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab indeks [${idx}]\x1b[0m`);
-    } else if (tabUrlArg) {
-      const subUrl = tabUrlArg.split('=')[1].trim();
-      page = initialPages.find(p => p.url().includes(subUrl)) || initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan tab dengan URL memuat "${subUrl}"\x1b[0m`);
-    } else if (initialPages.length === 1 && (/^(about:blank|chrome:\/\/)/.test(initialPages[0].url()) || DOMAIN.check(initialPages[0].url()).ok)) {
-      page = initialPages[0];
-      console.log(`\x1b[34m[TAB RESOLUTION] Menggunakan satu-satunya tab (staging/kosong).\x1b[0m`);
-    } else {
-      // Zero-wrong-tab: tanpa pilihan eksplisit, jangan pakai tab kerja user — buka tab baru.
-      page = await context.newPage();
-      console.log(`\x1b[34m[TAB RESOLUTION] ${initialPages.length} tab terbuka tanpa pilihan eksplisit -> membuka tab baru (pakai --tab-index/--tab-url untuk memilih).\x1b[0m`);
-    }
-
-    // TAB CLEANUP: Tutup tab-tab sisa pengujian sebelumnya agar tidak bertumpuk di browser
-    // Default: hanya 1 tab kerja (tab lain = sumber salah target). --keep-tabs untuk mempertahankan.
-    const allPages = context.pages();
-    if (allPages.length > 1 && !process.argv.includes('--keep-tabs')) {
-      console.log(`\x1b[33m[TAB CLEANUP] Membersihkan tab-tab sisa pengujian sebelumnya (menjaga 1 tab kerja aktif)...\x1b[0m`);
-      for (const otherPage of allPages) {
-        if (otherPage !== page) {
-          try {
-            const oUrl = otherPage.url();
-            console.log(`   ✖ Menutup tab lain (${oUrl.replace(/^https?:\/\/[^/]+/, '') || 'kosong'})`);
-            await otherPage.close().catch(() => {});
-          } catch (e) {}
-        }
+    // Cek target bisa diakses (sekali, di sesi terisolasi sementara). Tidak bisa diakses -> semua TC BLOCKED (environment).
+    let targetUnreachable = null;
+    if (targetBaseUrl) {
+      const probe = await openIsolatedSession('cek target');
+      console.log(`\x1b[34m[NAVIGATE] Cek akses URL target (host ${hostMask(targetBaseUrl)})\x1b[0m`);
+      let navErr = null;
+      await probe.page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(e => { navErr = e; });
+      if (/^chrome-error:\/\//.test(probe.page.url()) || (navErr && /net::ERR_|ERR_NAME|ERR_CONNECTION/.test(String(navErr.message)))) {
+        await probe.page.screenshot({ path: path.join(runDir, 'TARGET_unreachable.png') }).catch(() => {});
+        evidenceFiles.push({ filename: 'TARGET_unreachable.png', scenario: 'ENV', timestamp: new Date().toLocaleTimeString() });
+        targetUnreachable = `Target URL tidak bisa diakses (host ${hostMask(targetBaseUrl)}${navErr ? `, ${String(navErr.message).match(/net::[A-Z_]+/) || 'error'}` : ''}). Cek VPN/jaringan/status staging lalu jalankan ulang.`;
+        console.log(`\x1b[31m[NAVIGATE] ${targetUnreachable}\x1b[0m`);
       }
-    }
-
-    browserCtx = context; browserPage = page; runTargetUrl = targetBaseUrl;
-    // Run selalu mulai dari sesi bersih (tanpa login/cookie/cache sisa run sebelumnya). --keep-session untuk melewati
-    // (mis. login OTP manual yang sudah disiapkan).
-    if (!process.argv.includes('--keep-session')) {
-      const cleared = await clearBrowserState(context, page, targetBaseUrl);
-      console.log(`\x1b[33m[CLEAN START] Sesi browser dibersihkan: ${cleared.join(', ') || 'cookies'}.\x1b[0m`);
-      if (targetBaseUrl && page.url() && !/^(about:blank|chrome:\/\/)/.test(page.url())) await page.goto('about:blank').catch(() => {});
-    }
-
-    if (targetBaseUrl && (!page.url() || page.url().startsWith('chrome://') || page.url().includes('about:blank'))) {
-      console.log(`\x1b[34m[NAVIGATE] Mengarahkan tab ke URL target (host ${hostMask(targetBaseUrl)})\x1b[0m`);
-      await page.goto(targetBaseUrl, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
-      await page.waitForTimeout(3000);
-    }
-    // Target tidak bisa diakses (VPN/jaringan/server mati): hentikan run, jangan hasilkan FAILED palsu per TC.
-    if (targetBaseUrl && /^chrome-error:\/\//.test(page.url())) {
-      await page.screenshot({ path: path.join(runDir, 'TARGET_unreachable.png') }).catch(() => {});
-      throw new Error(`Target URL tidak bisa diakses (host ${hostMask(targetBaseUrl)}). Cek VPN/jaringan/status staging, lalu jalankan ulang.`);
+      await probe.ctx.close().catch(() => {});
+      runContexts.splice(runContexts.indexOf(probe.ctx), 1);
     }
 
     // ==========================================
@@ -851,8 +828,6 @@ async function executeUniversalSuite(testcaseMdPath) {
     });
     console.log('');
 
-    const results = [];
-    const evidenceFiles = [];
     const partialContextList = [];
     const groupedRolesForReport = {};
 
@@ -867,6 +842,18 @@ async function executeUniversalSuite(testcaseMdPath) {
       console.log(`\x1b[35m══════════════════════════════════════════════════\x1b[0m\n`);
 
       groupedRolesForReport[batch.roleDisplay.toLowerCase()] = [];
+
+      // TC yang tidak dijalankan = BLOCKED (bukan FAILED): target tidak bisa diakses / run dihentikan.
+      if (targetUnreachable || haltRun) {
+        const why = targetUnreachable || `Tidak dijalankan: ${haltReason}.`;
+        for (const tc of batch.cases) {
+          const it = { id: tc.id, title: tc.title, action: tc.title, status: 'BLOCKED', priority: tc.priority || null, failure_category: 'environment', notes: why };
+          results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it);
+        }
+        console.log(`   [33m[BLOCKED BATCH] ${why}[0m
+`);
+        continue;
+      }
 
       // 1. Periksa apakah role di-skip via parameter --skip-roles
       if (skippedRoles.some(sr => normRole.includes(sr))) {
@@ -960,11 +947,10 @@ async function executeUniversalSuite(testcaseMdPath) {
         }
       }
 
-      // 3. Sesi Switching: Jika sudah login dengan role berbeda sebelumnya, lakukan reset sesi bersih (Logout)
-      if (currentActiveRole !== null && currentActiveRole !== targetLookup) {
-        console.log(`   \x1b[33m[ROLE SWITCH] Berpindah dari role "${currentActiveRole}" ke "${targetLookup}". Melakukan logout & reset sesi bersih...\x1b[0m`);
-        await resetSession(page, context, targetBaseUrl);
-      }
+      // 3. Sesi per akun: context baru yang terisolasi -> tidak mungkin memakai login akun/role sebelumnya.
+      if (context) { await context.close().catch(() => {}); runContexts.splice(runContexts.indexOf(context), 1); context = null; }
+      ({ ctx: context, page } = await openIsolatedSession(`role ${targetLookup} (akun ${selectedCred ? selectedCred.key : '-'})`));
+      currentActiveRole = null;
 
       // 4. Melakukan login satu kali untuk seluruh skenario dalam batch ini
       if (selectedCred && targetBaseUrl) {
@@ -983,9 +969,10 @@ async function executeUniversalSuite(testcaseMdPath) {
       currentActiveRole = targetLookup;
 
       for (let idx = 0; idx < batch.cases.length; idx++) {
+       try {
         const tc = batch.cases[idx];
         if (haltRun) {
-          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'environment', notes: 'Tidak dijalankan: run dihentikan user di dialog persetujuan.' };
+          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'environment', notes: `Tidak dijalankan: ${haltReason}.` };
           results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); continue;
         }
         console.log(`\x1b[36m[ROLE: ${batch.roleDisplay.toUpperCase()}] [RUN ${idx + 1}/${batch.cases.length}] ${tc.id}: ${tc.title}\x1b[0m`);
@@ -1441,6 +1428,12 @@ async function executeUniversalSuite(testcaseMdPath) {
 
     // Determine Status (standar status-verdict-evidence §1)
     let status; let notes;
+    // Browser/tab mati di tengah TC: "elemen tidak ditemukan" itu palsu -> TC tidak selesai dijalankan = BLOCKED.
+    const sessionLost = !(browser && browser.isConnected()) || !page || page.isClosed();
+    if (sessionLost) {
+      haltRun = true; haltReason = 'browser/sesi terputus di tengah run';
+      throw new Error(`browser/sesi terputus saat TC berjalan${failureNote ? ` (gejala: ${failureNote.slice(0, 80)})` : ''}`);
+    }
     if (!scenarioPassed) { status = 'FAILED'; notes = failureNote; }
     else if (blockedNote) { status = 'BLOCKED'; notes = blockedNote; }
     else if (isMutationSkipped) { status = 'PARTIAL TEST WITH REASON'; notes = `PARTIAL TEST: ${mutationSkipReason}`; }
@@ -1485,6 +1478,21 @@ async function executeUniversalSuite(testcaseMdPath) {
     if (stopRun) { haltRun = true; }
 
     console.log(`   Status: ${status.startsWith('PASSED') ? '\x1b[32m' : status === 'FAILED' ? '\x1b[31m' : '\x1b[33m'}${status}\x1b[0m — ${String(notes).slice(0, 160)}\n`);
+       } catch (tcErr) {
+        // Error runner/browser di tengah TC: TC tidak selesai dijalankan -> BLOCKED (bukan FAILED).
+        const tcX = batch.cases[idx];
+        const msg = String((tcErr && tcErr.message) || tcErr).split('\n')[0].slice(0, 200);
+        const alive = !!(browser && browser.isConnected());
+        const it = { id: tcX.id, title: tcX.title, priority: tcX.priority || null, action: tcX.title, status: 'BLOCKED', failure_category: alive ? 'script' : 'environment',
+          notes: `Eksekusi terhenti karena error ${alive ? 'runner' : 'browser'}: ${msg}. TC tidak selesai dijalankan sehingga tidak dinilai FAILED.` };
+        const prev = results.findIndex(r => r.id === tcX.id);
+        if (prev >= 0) results.splice(prev, 1);
+        const grp = groupedRolesForReport[batch.roleDisplay.toLowerCase()]; const gi = grp.findIndex(r => r.id === tcX.id); if (gi >= 0) grp.splice(gi, 1);
+        results.push(it); grp.push(it);
+        console.log(`   \x1b[33mBLOCKED — ${it.notes}\x1b[0m\n`);
+        if (!alive) { haltRun = true; haltReason = `browser terputus (${msg})`; }
+        else if (!page || page.isClosed()) { try { page = await context.newPage(); } catch (e) { haltRun = true; haltReason = `sesi browser tidak bisa dipulihkan (${msg})`; } }
+       }
   }
 }
 
@@ -1626,16 +1634,21 @@ async function executeUniversalSuite(testcaseMdPath) {
   } finally {
     console.log(`\n\x1b[33m=== CLEANUP: MENUTUP BROWSER OTOMATIS ===\x1b[0m`);
     const keepBrowser = process.argv.includes('--keep-browser');
-    // Jangan tinggalkan sesi login staging di profil Chrome QA (persisten di disk) setelah run.
-    if (browserCtx && browserPage && !process.argv.includes('--keep-session')) {
-      const cleared = await clearBrowserState(browserCtx, browserPage, runTargetUrl).catch(() => []);
-      console.log(`[BROWSER] Sesi dibersihkan di akhir run (${(cleared || []).join(', ') || 'cookies'}).`);
+    // Sesi login run ini hilang bersama context-nya (tidak pernah tersimpan di profil Chrome QA).
+    if (!keepBrowser) {
+      for (const c of runContexts.splice(0)) await c.close().catch(() => {});
+      console.log('[BROWSER] Sesi terisolasi run ini ditutup (login tidak tertinggal di browser).');
     }
+    // Chrome QA ditutup bila diluncurkan runner ini, atau bila tidak ada tab lain yang berisi halaman (idle).
+    // Tab lain yang masih berisi halaman = pekerjaan/run lain -> tidak ikut dimatikan.
+    let others = [];
+    try { others = ((await (await fetch(`${CDP_URL}/json`)).json()) || []).filter(t => t.type === 'page' && !/^(about:blank|chrome:\/\/newtab|chrome:\/\/new-tab-page)/.test(t.url || '')); } catch (e) { others = []; }
     if (browser) {
       await browser.close().catch(() => {}); // connectOverCDP: hanya memutus koneksi Playwright
     }
-    if (!keepBrowser) await closeBrowser(); // default: tidak ada browser idle setelah run
-    else console.log('[BROWSER] --keep-browser: Chrome QA dibiarkan terbuka (untuk debug).');
+    if (keepBrowser) console.log('[BROWSER] --keep-browser: Chrome QA & sesi run dibiarkan terbuka (untuk debug).');
+    else if (launchedByRunner || !others.length) await closeBrowser(); // tidak ada browser idle setelah run
+    else console.log(`[BROWSER] Chrome QA tidak ditutup: masih ada ${others.length} tab lain (run/aplikasi lain) — tab & sesinya tidak disentuh.`);
   }
 }
 
@@ -1650,14 +1663,11 @@ Usage:
 Options:
   --target-url=<URL>     Menentukan target URL pengujian secara langsung (e.g. https://staging.myapp.com)
   --url-var=<KEY>        Menentukan nama variabel URL dari .env yang digunakan (e.g. BASE_URL)
-  --tab-index=<0,1,...>  Menentukan nomor indeks tab browser yang digunakan
-  --tab-url=<substring>  Menentukan tab browser berdasarkan pencocokan substring URL
-  --new-tab              Membuka tab baru secara eksplisit di browser aktif
+  --tab-index / --tab-url / --new-tab  (diabaikan) runner selalu memakai tab sendiri di sesi terisolasi per akun
   --skip-roles=<R1,R2>   Melewati eksekusi skenario untuk role tertentu (e.g. --skip-roles=CS)
   --credential-<role>=<KEY>  Pilih akun bila role punya >1 kredensial (e.g. --credential-owner=OWNER_1)
-  --keep-tabs            Jangan tutup tab lain di Chrome QA (default: hanya 1 tab kerja)
-  --keep-session         Jangan bersihkan cookies/cache/storage di awal & akhir run (default: selalu bersih)
-  --keep-browser         Jangan tutup Chrome QA di akhir run (default: selalu ditutup, untuk debug saja)
+  --keep-browser         Jangan tutup Chrome QA & sesi run di akhir (untuk debug). Default: sesi run ditutup,
+                         Chrome ditutup bila dibuka runner atau tidak ada tab lain.
   --no-reset-between-tc  Jangan muat ulang halaman awal di setiap TC
   --mutation-mode=<m>    safe | ask | full | full_external (default safe; selain safe tiap langkah mutasi minta persetujuan dialog)
   --allow-mutation       Legacy: sama dengan --mutation-mode=full (CREATE/EDIT/DELETE; finansial tetap diblokir)

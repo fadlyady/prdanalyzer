@@ -62,7 +62,7 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
     * `qa_execute_action`: click, dblclick, fill, select, check, uncheck, press, keyboard, upload, hover, reload, scroll, wait_for_selector — target semantik `{ref|testId|role+name|label|placeholder|text}`; elemen ambigu → `AMBIGUOUS` (tidak ditebak); guard mutasi + network guard + persetujuan (Gate 4/7).
     * `qa_assert_element`: visible, not_visible, contains_text, text_visible, text_not_visible, value_equals, attribute_equals, count_equals, enabled, disabled, url_contains — hasil `PASSED/FAILED` + nilai aktual + screenshot saat gagal (Gate 5).
     * `qa_record_result`: hasil akhir per TC → `run_results.json` (Gate 5). `qa_get_page_signals`: console error & request gagal (bahan `failure_category`).
-    * `qa_capture_evidence`, `qa_get_mutation_ledger`, `qa_reset_session` (Gate 6), `qa_close_browser` (tulis `plan_conformance.json`, `network_signals.json`, reset ke safe).
+    * `qa_capture_evidence`, `qa_get_mutation_ledger`, `qa_reset_session` (Gate 6: buang sesi aktif → sesi kosong baru; ganti role cukup `qa_login_role`, sesi terpisah per akun), `qa_close_browser` (tulis `plan_conformance.json`, `network_signals.json`, reset ke safe).
   - **Fallback Engine (Local CLI Scripts)**:
     * Universal Agnostic Executor: `./.agents/skills/browser-qa-execution/scripts/universal_executor.js`
     * Test Runner Bridge & Chrome Auto-Discovery: `./.agents/skills/browser-qa-execution/scripts/test_runner_bridge.js`
@@ -110,17 +110,12 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 │   otomatis bernavigasi ke halaman tersebut setelah memvalidasi domain  │
 │   allowlist staging untuk mencegah pembajakan/kebocoran ke produksi.   │
 │ - Kondisi A: BROWSER SUDAH DIBUKA (Port 9222 aktif):                   │
-│   * Mesin membaca seluruh tab terbuka via CDP (GET /json).             │
-│   * Tampilkan tab aktif saat ini: [Judul Tab] ([URL Tab]).             │
-│   * WAJIB BERTANYA KE USER:                                            │
-│     "Browser Google Chrome aktif terdeteksi dengan tab saat ini:       │
-│      '[Judul Halaman]' ([URL]).                                        │
-│      Apakah tab ini yang ingin digunakan untuk pengujian?              │
-│      (A) Gunakan tab aktif saat ini.                                   │
-│      (B) Buka tab baru dengan URL target pengujian.                    │
-│      (C) Pilih dari daftar tab lain yang terbuka."                     │
-│   * TAB CLEANUP: Tutup tab-tab sisa pengujian sebelumnya agar memori   │
-│     ringan dan hanya menyisakan 1 tab kerja aktif.                     │
+│   * Tab yang sudah ada TIDAK dipakai (bisa milik aplikasi/run lain,    │
+│     dengan sesi login lain) dan TIDAK ditutup.                         │
+│   * Runner/MCP membuka SESI TERISOLASI sendiri (cookie, storage, cache │
+│     terpisah & kosong, mirip incognito) — satu sesi per akun/role.     │
+│   * Akhir run: semua sesi run ditutup (login tidak tertinggal); Chrome │
+│     ditutup bila dibuka runner atau sudah idle.                        │
 │ - Kondisi B: BROWSER BELUM DIBUKA:                                     │
 │   * Langkah 1 (Resolusi Variabel URL):                                 │
 │     Agent WAJIB bertanya variabel URL mana yang digunakan dari .env    │
@@ -225,15 +220,10 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 Sebelum runner Playwright mengeksekusi langkah pengujian, Senior QA wajib menyelaraskan lingkungan browser:
 
 1. **Kasus 1: Browser Google Chrome SUDAH Dibuka (Port 9222 Aktif)**:
-   - Mesin memindai seluruh tab terbuka melalui endpoint CDP `http://localhost:9222/json`.
-   - Mengidentifikasi judul halaman dan URL dari tab aktif saat ini.
-   - **WAJIB BERTANYA KEPADA USER**:
-     > *"Browser Google Chrome aktif terdeteksi dengan tab saat ini: **[Judul Halaman]** (`[URL]`).*
-     > *Apakah tab ini yang ingin digunakan untuk pengujian?*
-     > *(A) Ya, gunakan tab aktif saat ini.*
-     > *(B) Buka tab baru dengan URL target pengujian.*
-     > *(C) Pilih dari daftar tab lain yang sedang terbuka."*
-   - Hanya gunakan tab yang telah disetujui eksplisit oleh user untuk mencegah pembajakan tab kerja lain.
+   - Tab yang sudah terbuka **tidak dipakai dan tidak ditutup** — bisa milik aplikasi lain atau run lain dengan akun lain. Tidak perlu bertanya tab mana yang dipakai.
+   - Runner CLI dan MCP selalu bekerja di **sesi terisolasi milik sendiri** (browser context baru: cookie/storage/cache terpisah, kosong saat dibuat). `--tab-index/--tab-url/--new-tab` (CLI) dan `selectedTabId` (MCP) diabaikan.
+   - **Satu sesi per akun**: setiap role/akun login di sesinya sendiri; berganti role = berganti sesi (tidak ada logout/reset, tidak mungkin terbawa login akun lain). Bila di sesi baru form login tidak muncul (login otomatis), akun tidak bisa dipastikan → TC `BLOCKED`.
+   - Akhir run: semua sesi run ditutup (login tidak tersimpan di profil Chrome QA). Chrome QA ditutup bila diluncurkan runner/MCP atau tidak ada tab lain yang berisi halaman; tab aplikasi/run lain tidak disentuh.
 
 2. **Kasus 2: Browser Google Chrome BELUM Dibuka**:
    - **Langkah 1 (Resolusi Variabel URL)**:
@@ -307,7 +297,7 @@ Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi y
 ### Fase 3: Eksekusi Universal & Heuristik Aksi Agnostik
 **Jalur utama (akurat): MCP** — per TC: `qa_snapshot` → aksi sesuai langkah (target semantik) → `qa_assert_element` untuk **setiap** expected `[UI]` → `qa_record_result` (status standar; FAILED + `failure_category` dari bukti, `qa_get_page_signals` membantu membedakan product/environment). Expected yang tidak bisa diverifikasi (tidak ada teks/elemen teramati) → maksimal `PASSED (LOW CONFIDENCE)` atau `PARTIAL TEST WITH REASON`, jangan PASSED.
 
-**Runner CLI `scripts/universal_executor.js` (strict, untuk TC berpola sederhana)**: langkah yang tidak dikenali → `BLOCKED`; elemen/menu/opsi tidak ditemukan → `FAILED` + screenshot; teks dalam tanda kutip di Expected `[UI]` diverifikasi (termasuk "… tidak tampil"); expected tanpa teks teramati → `PARTIAL`; layer API/DB → `NOT IN SCOPE`; domain guard aktif; kredensial ambigu / >1 variabel URL → berhenti dan minta `--credential-<role>=` / `--url-var=`; tab lain di Chrome QA ditutup & sesi dibersihkan di awal/akhir run (`--keep-tabs`/`--keep-session` untuk debug); setiap TC dimulai dari halaman awal yang dimuat ulang (`--no-reset-between-tc` untuk mematikan); akun role yang belum ada di profil → `BLOCKED`.
+**Runner CLI `scripts/universal_executor.js` (strict, untuk TC berpola sederhana)**: langkah yang tidak dikenali → `BLOCKED`; elemen/menu/opsi tidak ditemukan → `FAILED` + screenshot; teks dalam tanda kutip di Expected `[UI]` diverifikasi (termasuk "… tidak tampil"); expected tanpa teks teramati → `PARTIAL`; layer API/DB → `NOT IN SCOPE`; domain guard aktif; kredensial ambigu / >1 variabel URL → berhenti dan minta `--credential-<role>=` / `--url-var=`; tab yang ada tidak dipakai/ditutup; setiap akun berjalan di sesi terisolasi sendiri; setiap TC dimulai dari halaman awal yang dimuat ulang (`--no-reset-between-tc` untuk mematikan); akun role yang belum ada di profil → `BLOCKED`.
 
 **Sinkronisasi halaman & data (runner CLI)**: setelah navigasi menu, runner memverifikasi halaman tujuan benar-benar terbuka (path/judul `h1` berubah; satu kali retry). Bila tetap di halaman awal → `BLOCKED` (`nav_not_landed`) dan langkah berikutnya tidak dijalankan — kecuali elemen yang dirujuk langkah berikutnya sudah terlihat (sudah di halaman tujuan). Field spesifik (placeholder yang disebut di TC) tidak pernah diganti kotak cari lain. Setelah pilih opsi filter / ketik pencarian, runner menunggu isi tabel **berubah** lalu stabil (debounce + request + progress bar), menutup dropdown sebelum cek Expected, dan mencatat bila tabel tidak berubah (`[Catatan runner: …]`) supaya FAILED karena filter belum ter-apply tidak langsung dilaporkan sebagai defect. Opsi yang tidak ada → `MISSING OPTION` + daftar opsi yang tersedia (konfirmasi TC vs UI ke PRD/PO); opsi yang dipilih lewat kecocokan sebagian dicatat di notes.
 
@@ -318,7 +308,8 @@ Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi y
 - "Tekan checkbox pada data pertama" = checkbox baris pertama tabel (bukan header pilih-semua). Label tombol tanpa kutip hanya dicocokkan **persis**.
 - FAILED membawa `suggested_category` + saran untuk reviewer (tidak mengubah verdict). Di akhir run runner mencetak perintah `npm run qa:review -- <run> --init`; review.json berisi `hint` saran runner.
 - Ringkasan laporan memuat Low Confidence & Blocked (Total = jumlah semua kolom).
-- **Kebersihan browser (default setiap run)**: hanya 1 tab kerja (tab lain di Chrome QA ditutup), cookies semua domain + cache + storage origin target dibersihkan **di awal** (sisa run sebelumnya / run yang crash) dan **di akhir** run (sesi login tidak tertinggal di profil Chrome QA yang persisten di disk), lalu Chrome QA ditutup (tidak ada browser idle). Opt-out hanya untuk debug: `--keep-tabs`, `--keep-session` (mis. login OTP manual yang sudah disiapkan), `--keep-browser`.
+- **Isolasi sesi (default setiap run)**: sesi terisolasi per akun (lihat Kasus 1); target tidak bisa diakses → semua TC `BLOCKED` (environment) + laporan tetap dibuat; browser/sesi putus di tengah run → TC berjalan & sisanya `BLOCKED` (bukan FAILED). Setiap TC di `qa_record_result` mencatat akun (nama variabel, bukan nilai) yang menjalankannya. `--keep-browser` hanya untuk debug.
+- **BLOCKED vs FAILED**: `BLOCKED` = TC **tidak dijalankan/tidak selesai** (akun/data belum ada, target tak bisa diakses, login gagal, langkah tak dikenali, navigasi tak sampai, browser putus). `FAILED` = TC **dijalankan** dan hasil teramati tidak sesuai Expected.
 Pola tambahan: "User telah login …" (dipenuhi gate login), "Tekan Enter … / Tunggu … selesai" (tunggu jaringan & spinner), "Berada di halaman A > B", "Klik dropdown filter "X"" lalu "Pilih opsi "Y"" / "Cari dan pilih opsi … "Y"" (opsi dicocokkan persis dulu).
 Expected yang diverifikasi: teks dalam kutip (± "tidak tampil"), **per kolom tabel** (`kolom "C" … seluruh/hanya … "V"` = setiap baris; `Tidak ada … "V"` = tidak satu baris pun; kata utuh), `selain "V" tidak ditampilkan` (setiap baris memuat V), kalimat bersyarat `Jika tidak ada … ("pesan")` hanya dicek saat tabel kosong. Kalimat tanpa teks teramati (mis. "indikator loading muncul") → `PASSED (LOW CONFIDENCE)`. Pola yang dikenali:
 0. **Role Batching & Clean Session Reset (Anti-RBAC Contamination Gate)**:
