@@ -127,7 +127,7 @@ const STEP_RE = {
   optPick: /^(cari\s+dan\s+)?pilih\s+opsi\b[^"“']*["“']([^"”']+)["”']/i,
   dropdown: /(?:dropdown|pilih)\s*(?:filter)?\s*["']([^"']+)["']\s*(?:dan\s*pilih\s*opsi\s*["']([^"']+)["']|.*?pilih\s*opsi\s*["']([^"']+)["'])/i,
   input: /(?:input|field|pencarian|masukkan)\s*["']?([^"']*)["']?,\s*(?:masukkan|ketik|input)\s*(?:kata\s*kunci|nomor|string)?\s*["']([^"']+)["']/i,
-  click: /(?:klik|tekan)\s*(?:tombol|button|link)?\s*["“']([^"”']+)["”']/i,
+  click: /(?:klik|tekan)\s*(?:tombol|button|link|opsi|menu)?\s*["“']([^"”']+)["”']/i,
   // Label tanpa kutip ("Tekan tombol Aksi Massal" / "Tekan opsi Aktifkan"): dicocokkan PERSIS ke teks tombol/opsi.
   clickBare: /^(?:klik|tekan|pilih)\s+(?:tombol|button|link|opsi|menu)\s+([^"“”'.]{2,60}?)\s*\.?$/i,
 };
@@ -632,7 +632,7 @@ async function executeUniversalSuite(testcaseMdPath) {
 
   const env = loadEnv();
   const parsedData = parseMarkdownTestcase(testcaseMdPath);
-  const testcases = parsedData.testcases || [];
+  let testcases = parsedData.testcases || [];
 
   if (testcases.length === 0) {
     throw new Error(`Tidak ada test case yang berhasil diekstrak dari: ${testcaseMdPath}`);
@@ -643,6 +643,32 @@ async function executeUniversalSuite(testcaseMdPath) {
   const POLICY = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'policy.js'));
   const { DomainGuard } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'guards.js'));
   const { ApprovalBroker } = await import(path.join(PROJECT_ROOT, 'mcp-server-browser-qa', 'src', 'approval.js'));
+  // 1 RUN = 1 ROLE (keputusan user): TC multi-role masuk ke run setiap role-nya; TC role lain = NOT IN SCOPE run ini.
+  const roleArg = ((process.argv.find(a => /^--role=/i.test(a)) || '').split('=').slice(1).join('=')).trim().toLowerCase();
+  const distinctRoles = [...new Set(testcases.flatMap(t => QA_ENV.rolesOf(t.role)))];
+  const RUN_ROLE = roleArg || (distinctRoles.length === 1 ? distinctRoles[0] : null);
+  if (!RUN_ROLE && distinctRoles.length > 1) {
+    const counts = distinctRoles.map(r => `${r} (${testcases.filter(t => QA_ENV.rolesOf(t.role).includes(r)).length} TC)`).join(', ');
+    console.log(`\n\x1b[33m[1 RUN = 1 ROLE] File ini memuat beberapa role: ${counts}.\x1b[0m`);
+    console.log('Jalankan satu run per role (TC yang menyebut beberapa role ikut di setiap run role-nya):');
+    distinctRoles.forEach(r => console.log(`  node .agents/skills/browser-qa-execution/scripts/universal_executor.js ${path.relative(PROJECT_ROOT, testcaseMdPath)} --role=${r} [opsi lain]`));
+    console.log('Hasil gabungan per fitur setelah semua run: python3 scripts/qa_feature_summary.py <folder fitur>');
+    return { needsDecision: 'role', roles: distinctRoles };
+  }
+  const ROLE_OUT = [];
+  if (RUN_ROLE) {
+    const keep = [];
+    for (const t of testcases) {
+      const rs = QA_ENV.rolesOf(t.role);
+      if (!rs.length || rs.includes(RUN_ROLE)) {
+        if (!rs.length) t._notes = [`role tidak ditulis di TC — dijalankan sebagai ${RUN_ROLE}`];
+        t.role = RUN_ROLE; keep.push(t);
+      } else ROLE_OUT.push({ id: t.id, title: t.title, priority: t.priority || null, roles: rs });
+    }
+    testcases = keep;
+    if (!testcases.length) { console.log(`Tidak ada TC untuk role ${RUN_ROLE} di file ini (role tersedia: ${distinctRoles.join(', ') || '-'}).`); return { empty: true }; }
+    console.log(`\x1b[32m[1 RUN = 1 ROLE] Run ini: role ${RUN_ROLE} — ${testcases.length} TC; ${ROLE_OUT.length} TC role lain = NOT IN SCOPE run ini.\x1b[0m`);
+  }
   // Preflight testcase: prediksi langkah tak dikenali / mutasi / expected tak terverifikasi SEBELUM browser dibuka.
   const LINT = lintTestcases(testcases, POLICY, env);
   if (process.argv.includes('--lint')) {
@@ -655,6 +681,39 @@ async function executeUniversalSuite(testcaseMdPath) {
   const RUN_TAG = `${(env.QA_DATA_TAG_PREFIX || 'QAAUTO').replace(/[^\w-]/g, '')}-${new Date().toISOString().slice(2, 16).replace(/[-T:]/g, '')}`;
   const approvalLog = [];
   let haltRun = false;
+  // Kategori mutasi sebuah langkah (dipakai daftar izin awal & eksekusi -> keduanya selalu sama).
+  const mutationCategoryOf = (stepText) => {
+    const markerMut = /\[MUTATION(?::([a-z_]+))?\]/i.exec(stepText);
+    const hit = POLICY.classify(stepText.replace(/\[MUTATION[^\]]*\]/gi, ''));
+    const isNav = NAV_PREFIX_RE.test(stepText.trim());
+    let category = markerMut ? (markerMut[1] || (hit && hit.category) || 'create') : (hit && !isNav ? hit.category : null);
+    if (category && hit && hit.category === 'session_end' && !markerMut) category = 'session_end';
+    return { category, marked: Boolean(markerMut) };
+  };
+  // IZIN MUTASI SEKALI DI AWAL (keputusan user): mode full -> satu dialog berisi daftar langkah mutasi per TC.
+  // Disetujui = langkah di daftar dijalankan tanpa ditanya lagi; ditolak = run berjalan safe (langkah mutasi -> PARTIAL).
+  const cliMode0 = ((process.argv.find(a => a.startsWith('--mutation-mode=')) || '').split('=')[1] || '').trim();
+  const legacyAllow0 = process.env.ALLOW_MUTATION === 'true' || process.env.ALLOW_DESTRUCTIVE === 'true' || process.argv.includes('--allow-mutation') || process.argv.includes('--allow-destructive');
+  let RUN_MODE = POLICY.MODES.includes(cliMode0) ? cliMode0 : legacyAllow0 ? 'full' : 'safe';
+  const CONSENT = new Set();
+  const consentList = [];
+  for (const tc of testcases) {
+    if (QA_ENV.notReadyReason(tc)) continue;
+    (tc.steps || []).forEach((st, i) => { const m = mutationCategoryOf(String(st)); if (m.category && m.category !== 'session_end') consentList.push({ id: tc.id, i, category: m.category, text: String(st).replace(/\s*\[MUTATION[^\]]*\]/gi, '').slice(0, 110) }); });
+  }
+  if (['full', 'full_external'].includes(RUN_MODE) && consentList.length) {
+    const short = consentList.slice(0, 14).map(m => `• ${m.id} langkah ${m.i + 1} [${m.category}] ${m.text}`);
+    if (consentList.length > 14) short.push(`… (+${consentList.length - 14} langkah lagi)`);
+    const dec = await BROKER.request({ kind: 'plan', title: `Izin mutasi run — role ${RUN_ROLE || '-'}`, options: ['approve', 'reject'],
+      lines: [`Run ini (role ${RUN_ROLE || '-'}, mode ${RUN_MODE}) akan menjalankan ${consentList.length} langkah yang mengubah data di staging:`, ...short,
+        'Data yang disentuh hanya yang tertulis di langkah skenario. Finansial & kirim/broadcast tetap diblokir runner CLI.',
+        'Setujui = semua langkah di daftar dijalankan tanpa ditanya lagi. Tolak = run tetap berjalan tanpa mutasi (langkah mutasi -> PARTIAL).'] });
+    approvalLog.push({ scope: 'run', items: consentList.length, decision: dec.decision, channel: dec.channel, at: dec.at, reason: dec.reason });
+    if (dec.approved) { consentList.forEach(m => CONSENT.add(`${m.id}#${m.i}`)); console.log(`\x1b[32m[IZIN MUTASI] ${consentList.length} langkah mutasi disetujui di awal via ${dec.channel}.\x1b[0m`); }
+    else { console.log(`\x1b[33m[IZIN MUTASI] Tidak disetujui (${dec.reason || dec.decision}) — run berjalan SAFE.\x1b[0m`); RUN_MODE = 'safe'; }
+  }
+  const TAGVARS = {}; // TAG run lain untuk TC yang bergantung (Depends on): {{TAG:<ID>}}
+  let RUN_ACCOUNT = null;
   const maskUser = u => (u && u.length > 4 ? `${u.slice(0, 2)}***${u.slice(-2)}` : '****');
   const hostMask = u => { try { const h = new URL(u).hostname; return h.length > 6 ? `${h.slice(0, 4)}***` : '***'; } catch { return '***'; } };
 
@@ -830,6 +889,11 @@ async function executeUniversalSuite(testcaseMdPath) {
 
     const partialContextList = [];
     const groupedRolesForReport = {};
+    if (ROLE_OUT.length) {
+      groupedRolesForReport['role lain (run terpisah)'] = ROLE_OUT.map(t => ({ id: t.id, title: t.title, priority: t.priority, action: t.title, status: 'NOT IN SCOPE',
+        notes: `Run ini untuk role ${RUN_ROLE}; TC ini untuk role ${t.roles.join(', ')} — jalankan di run role tersebut (--role=${t.roles[0]}).` }));
+      results.push(...groupedRolesForReport['role lain (run terpisah)']);
+    }
 
     const skipRolesArg = process.argv.find(a => a.startsWith('--skip-roles='));
     const skippedRoles = skipRolesArg ? skipRolesArg.split('=')[1].split(',').map(r => r.trim().toUpperCase()) : [];
@@ -925,6 +989,7 @@ async function executeUniversalSuite(testcaseMdPath) {
       }
 
       let selectedCred = credCheck.credential;
+      if (selectedCred) RUN_ACCOUNT = selectedCred.key;
       if (credCheck.status === 'AMBIGUOUS') {
         const credArg = process.argv.find(a => a.toLowerCase().startsWith(`--credential-${targetLookup.toLowerCase()}=`) || a.toLowerCase().startsWith(`--user-${targetLookup.toLowerCase()}=`));
         const ownerArg = (targetLookup === 'OWNER' ? process.argv.find(a => a.startsWith('--owner-key=')) : null);
@@ -967,6 +1032,7 @@ async function executeUniversalSuite(testcaseMdPath) {
         }
       }
       currentActiveRole = targetLookup;
+      if (selectedCred) RUN_ACCOUNT = selectedCred.key;
 
       for (let idx = 0; idx < batch.cases.length; idx++) {
        try {
@@ -976,6 +1042,23 @@ async function executeUniversalSuite(testcaseMdPath) {
           results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); continue;
         }
         console.log(`\x1b[36m[ROLE: ${batch.roleDisplay.toUpperCase()}] [RUN ${idx + 1}/${batch.cases.length}] ${tc.id}: ${tc.title}\x1b[0m`);
+        // Kriteria masuk: TC belum Ready / menunggu Q-PM -> tidak dijalankan (BLOCKED)
+        const notReady = QA_ENV.notReadyReason(tc);
+        if (notReady) {
+          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'data', notes: `Tidak dijalankan: ${notReady}.` };
+          results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); console.log(`   \x1b[33mBLOCKED — ${it.notes}\x1b[0m\n`); continue;
+        }
+        // Ketergantungan antar run (TC dipecah per role): bagian sebelumnya wajib PASSED di run lain; TAG-nya diteruskan ({{TAG:<ID>}}).
+        let depMissing = null;
+        for (const dep of tc.depends_on || []) {
+          const hit = QA_ENV.latestPassed(PROJECT_ROOT, RUN_LOC, dep);
+          if (!hit) { depMissing = dep; break; }
+          TAGVARS[dep] = hit.run_tag || ''; (tc._notes = tc._notes || []).push(`data dari ${dep} (run ${hit.run_id}, TAG ${hit.run_tag || '-'})`);
+        }
+        if (depMissing) {
+          const it = { id: tc.id, title: tc.title, priority: tc.priority || null, action: tc.title, status: 'BLOCKED', failure_category: 'data', notes: `Tidak dijalankan: bergantung pada ${depMissing} yang belum PASSED di run mana pun — jalankan run role-nya dulu.` };
+          results.push(it); groupedRolesForReport[batch.roleDisplay.toLowerCase()].push(it); console.log(`   \x1b[33mBLOCKED — ${it.notes}\x1b[0m\n`); continue;
+        }
 
         // Isolasi antar TC: mulai dari halaman awal yang dimuat ulang (filter/state SPA dari TC sebelumnya tidak terbawa)
         if (targetBaseUrl && !process.argv.includes('--no-reset-between-tc')) {
@@ -1015,7 +1098,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     let lastBefore = null;      // pageState sebelum aksi pemicu fetch terakhir (filter/cari)
     let lastRefresh = null;     // true/false: tabel berubah setelah aksi itu
     let dropdownOpen = false;   // dropdown masih terbuka setelah pilih opsi
-    const runnerNotes = [];     // catatan transparansi runner (kecocokan sebagian, tabel tidak berubah, dsb.)
+    const runnerNotes = [...(tc._notes || [])]; // catatan transparansi runner (kecocokan sebagian, tabel tidak berubah, data dependency, dsb.)
     let loadingSeen = false;    // indikator loading teramati muncul setelah aksi filter/cari
     let lastFilter = null;      // { value, kind: 'option'|'input' } nilai filter/pencarian terakhir
     let selConfirmed = null;    // opsi filter terakhir terverifikasi terpilih (true/false/null)
@@ -1028,36 +1111,33 @@ async function executeUniversalSuite(testcaseMdPath) {
 
     const steps = tc.steps || [];
     for (let sIdx = 0; sIdx < steps.length; sIdx++) {
-      const stepText = String(steps[sIdx]).replace(/\{\{TAG\}\}/g, RUN_TAG);
+      const stepText = String(steps[sIdx]).replace(/\{\{TAG:([^}]+)\}\}/g, (_, k) => TAGVARS[k.trim()] ?? '').replace(/\{\{TAG\}\}/g, RUN_TAG);
       console.log(`   - Step ${sIdx + 1}: ${stepText.slice(0, 70)}...`);
 
-      // Gate 4 di runner: tidak ada TAG/plan lock -> mode selain safe berarti SETIAP langkah mutasi minta persetujuan user.
+      // Gate 4 di runner: izin mutasi diberikan SEKALI di awal (daftar per TC); mode ask = per langkah.
       const envX = loadEnv();
-      const cliMode = ((process.argv.find(a => a.startsWith('--mutation-mode=')) || '').split('=')[1] || '').trim();
-      const legacyAllow = process.env.ALLOW_MUTATION === 'true' || process.env.ALLOW_DESTRUCTIVE === 'true' ||
-                          process.argv.includes('--allow-mutation') || process.argv.includes('--allow-destructive');
-      const mutationMode = POLICY.MODES.includes(cliMode) ? cliMode : legacyAllow ? 'full' : 'safe';
-      const markerMut = /\[MUTATION(?::([a-z_]+))?\]/i.exec(stepText);
-      const hit = POLICY.classify(stepText.replace(/\[MUTATION[^\]]*\]/gi, ''));
-      const isNavStep = NAV_PREFIX_RE.test(stepText.trim());
-      let category = markerMut ? (markerMut[1] || (hit && hit.category) || 'create') : (hit && !isNavStep ? hit.category : null);
-      if (category && hit && hit.category === 'session_end' && !markerMut) category = 'session_end';
+      const mutationMode = RUN_MODE;
+      const mc = mutationCategoryOf(stepText);
+      const markerMut = mc.marked; const category = mc.category;
       if (category) {
         let block = null;
         if (category === 'session_end' && !markerMut) block = 'logout/keluar hanya bila langkah ditandai [MUTATION:session_end]';
         else if (mutationMode === 'safe') block = 'mode aman (safe) aktif — create/edit/delete tidak diizinkan';
         else if (category === 'financial' && envX.QA_FINANCIAL_SANDBOX !== 'true') block = 'aksi finansial selalu diblokir (set QA_FINANCIAL_SANDBOX=true hanya untuk payment sandbox)';
         else if (category === 'external') block = 'kirim/broadcast tidak dijalankan runner CLI (penerima tidak bisa diverifikasi) — jalankan lewat MCP browser-qa-guard mode full_external';
-        if (!block) {
+        if (!block && mutationMode === 'ask') {
           const dec = await BROKER.request({
             kind: 'action', title: `Persetujuan mutasi — ${tc.id}`,
-            lines: [`Runner CLI meminta izin menjalankan langkah mutasi (mode ${mutationMode}).`, `TC: ${tc.id} — ${tc.title}`, `Langkah ${sIdx + 1}: ${stepText.slice(0, 200)}`, `Kategori: ${category}`, `TAG run: ${RUN_TAG}`, 'Runner CLI tidak memverifikasi TAG data — setujui hanya bila data yang disentuh memang data uji.'],
+            lines: [`Runner CLI meminta izin menjalankan langkah mutasi (mode ask).`, `TC: ${tc.id} — ${tc.title}`, `Langkah ${sIdx + 1}: ${stepText.slice(0, 200)}`, `Kategori: ${category}`, `TAG run: ${RUN_TAG}`, 'Runner CLI tidak memverifikasi TAG data — setujui hanya bila data yang disentuh memang data uji.'],
             options: ['approve', 'reject', 'stop'], context: { tcId: tc.id, step: sIdx + 1, category },
           });
           approvalLog.push({ tcId: tc.id, step: sIdx + 1, category, decision: dec.decision, channel: dec.channel, at: dec.at, reason: dec.reason });
           if (dec.decision === 'stop') { stopRun = true; block = 'user menghentikan run di dialog persetujuan'; }
           else if (!dec.approved) block = `persetujuan user tidak diberikan (${dec.reason || dec.decision})`;
           else console.log(`     \x1b[32m[MUTATION APPROVED] ${category} disetujui user via ${dec.channel}\x1b[0m`);
+        } else if (!block) {
+          if (CONSENT.has(`${tc.id}#${sIdx}`)) console.log(`     \x1b[32m[MUTATION] ${category} — disetujui di awal run\x1b[0m`);
+          else block = 'langkah ini tidak ada di daftar izin mutasi awal run';
         }
         if (block) {
           console.log(`     \x1b[33m[PARTIAL TEST - MUTATION SKIPPED] ${block}\x1b[0m`);
@@ -1572,7 +1652,8 @@ async function executeUniversalSuite(testcaseMdPath) {
     recommendation_reason: verdictSummary(VERDICT) + (charterFails.length ? ` Charter FAIL: ${charterFails.join(', ')} (konfirmasi screenshot).` : ''),
     roles: groupedRolesForReport,
     scope_statement: `Scope run: layer UI web untuk ${results.filter(r => !/SKIP|NOT IN SCOPE/.test(r.status)).length} dari ${results.length} TC, environment ${env.E2E_ENV || 'staging'}. Layer API/DB/LOG: NOT IN SCOPE (runner UI).`,
-    mutation: { mode_requested: ((process.argv.find(a => a.startsWith('--mutation-mode=')) || '').split('=')[1] || (process.argv.includes('--allow-mutation') ? 'full' : 'safe')), tag: RUN_TAG, approvals: approvalLog, note: 'Runner CLI: setiap langkah mutasi pada mode selain safe membutuhkan persetujuan user lewat dialog.' },
+    mutation: { mode_requested: cliMode0 || (legacyAllow0 ? 'full' : 'safe'), mode_effective: RUN_MODE, consent_items: consentList.length, tag: RUN_TAG, approvals: approvalLog, note: 'Runner CLI: izin mutasi diminta sekali di awal run (daftar langkah per TC); mode ask = per langkah.' },
+    run_role: RUN_ROLE, account: RUN_ACCOUNT, run_tag: RUN_TAG,
     exploratory_scenarios: exploratoryScenarios,
     evidence_files: evidenceFiles
   };
@@ -1602,7 +1683,7 @@ async function executeUniversalSuite(testcaseMdPath) {
     console.error(`[ERROR] Gagal generate docx: ${err.message}`);
   }
   try {
-    QA_ENV.registerRun(PROJECT_ROOT, RUN_LOC, { run_id: runId, path: runDir, status: 'completed', finished_at: new Date().toISOString(), verdict: reportPayload.release_recommendation, summary: reportPayload.summary, report: path.relative(PROJECT_ROOT, docxOutputPath) });
+    QA_ENV.registerRun(PROJECT_ROOT, RUN_LOC, { run_id: runId, path: runDir, role: RUN_ROLE, run_tag: RUN_TAG, status: 'completed', finished_at: new Date().toISOString(), verdict: reportPayload.release_recommendation, summary: reportPayload.summary, report: path.relative(PROJECT_ROOT, docxOutputPath) });
   } catch (e) { console.error(`[WARN] runs/index.json belum diperbarui: ${e.message}`); }
 
   const toReview = results.filter(r => /^(FAILED|PASSED \(LOW|PARTIAL|BLOCKED)/.test(r.status)).length;
@@ -1664,12 +1745,13 @@ Options:
   --target-url=<URL>     Menentukan target URL pengujian secara langsung (e.g. https://staging.myapp.com)
   --url-var=<KEY>        Menentukan nama variabel URL dari .env yang digunakan (e.g. BASE_URL)
   --tab-index / --tab-url / --new-tab  (diabaikan) runner selalu memakai tab sendiri di sesi terisolasi per akun
+  --role=<role>          1 run = 1 role. Wajib bila file memuat >1 role; TC role lain = NOT IN SCOPE run ini
   --skip-roles=<R1,R2>   Melewati eksekusi skenario untuk role tertentu (e.g. --skip-roles=CS)
   --credential-<role>=<KEY>  Pilih akun bila role punya >1 kredensial (e.g. --credential-owner=OWNER_1)
   --keep-browser         Jangan tutup Chrome QA & sesi run di akhir (untuk debug). Default: sesi run ditutup,
                          Chrome ditutup bila dibuka runner atau tidak ada tab lain.
   --no-reset-between-tc  Jangan muat ulang halaman awal di setiap TC
-  --mutation-mode=<m>    safe | ask | full | full_external (default safe; selain safe tiap langkah mutasi minta persetujuan dialog)
+  --mutation-mode=<m>    safe (default) | full: izin mutasi diminta SEKALI di awal (daftar langkah per TC) | ask: per langkah
   --allow-mutation       Legacy: sama dengan --mutation-mode=full (CREATE/EDIT/DELETE; finansial tetap diblokir)
   --allow-destructive    Alias dari --allow-mutation
   --lint                 Preflight TC saja (tanpa browser): langkah tak dikenali, mutasi, expected tak terverifikasi

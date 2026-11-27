@@ -292,6 +292,7 @@ Fitur Unggulan & Gerbang Keamanan:
 - **Kunci plan**: aksi/TC di luar plan yang disetujui diblokir (`PLAN_VIOLATION`) dan tercatat; plan berubah = wajib setujui ulang.
 - **Network guard**: request ubah data (PUT/PATCH/DELETE) di luar aksi yang disetujui dibatalkan — pengaman untuk tombol ikon/dropdown yang tidak terdeteksi.
 - **Anti Tab Hijacking & Isolasi Akun**: hanya host staging dari profil; tab yang sudah terbuka (aplikasi/run lain) tidak dipakai dan tidak ditutup. Setiap akun/role berjalan di sesi browser terisolasi sendiri (seperti incognito) yang ditutup di akhir run, sehingga login tidak terbawa antar run maupun antar akun.
+- **Kesepakatan eksekusi (web & mobile):** 1 run = 1 role (TC multi-role ikut di run setiap role; role lain = run terpisah). Izin mutasi ditanyakan **sekali di awal** (daftar langkah mutasi per TC; plan yang disetujui untuk MCP & mobile, dialog di awal untuk runner CLI). TC tidak siap / dependency belum PASSED → BLOCKED. Gabungkan hasil semua run: `python3 scripts/qa_feature_summary.py <fitur>`. Mobile: data app dibersihkan sekali di awal run lalu login sekali.
 - **Zero Password Leak**: password diisi server langsung ke form, login diverifikasi; AI hanya melihat username tersamar.
 - **Hasil jujur**: expected diverifikasi; elemen tidak ada = FAILED, langkah tak dikenali = BLOCKED, expected tak bisa dicek = PARTIAL — tidak ada PASSED tanpa bukti.
 

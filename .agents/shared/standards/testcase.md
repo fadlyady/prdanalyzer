@@ -13,11 +13,12 @@ kebenaran; Excel adalah hasil ekspor.
 | Priority / Type / Status | `P1`–`P4` / Functional, Negative, Boundary, Security, Concurrency, Exploratory / Draft, Ready |
 | Platforms | `web`, `android`, `ios`, `api`, `db` (satu atau lebih) |
 | Layers | layer yang punya expected: `UI`, `API`, `DB`, `LOG` |
-| Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli |
-| Blocked by | `Q-xx` / `assumption` / `—` |
+| Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli. Skenario sama untuk beberapa role: `{{role:owner}}, {{role:agent}}` (dijalankan di run setiap role, harus lolos di semua) |
+| Blocked by | `Q-xx` / `assumption` / `—` (bukan `—` → TC tidak dijalankan = BLOCKED; `Q-xx (binding layer DB/LOG saja)` tidak menahan UI) |
+| Depends on | opsional: ID bagian TC lain yang harus PASSED lebih dulu di run lain (alur lintas role dipecah A/B), mis. `WEB-ORD-ASG-POS-001A` |
 | Test data | `{{data.<set>}}` dari `profiles/<ALIAS>/data/sets.yaml`; data buatan run memakai `{{TAG}}` |
 | Precondition | kondisi awal bernomor |
-| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]` |
+| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]`. Ubah/hapus data yang SUDAH ADA wajib menyebut datanya (nama/nilai) di skenario — hanya data yang tertulis yang boleh disentuh |
 | Expected | baris per layer: `[UI] ...`, `[API] ...`, `[DB] ...`, `[LOG] ...`, masing-masing diakhiri label sumber |
 | Capture | nilai runtime untuk layer lain, mis. `order_id ← nomor order pada [UI]` |
 | DB check | opsional, terstruktur: `target=db:main; tabel=<t>; kunci=<k>; kondisi=<...>; timeout=60s` |
@@ -74,7 +75,16 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 
 Untuk tools internal yang hanya menerima 15 kolom, hapus kolom 16–21. `--verify` membandingkan Excel vs Markdown 1-ke-1.
 
-## 5. Kalimat runner-ready (eksekutor web CLI)
+## 5. Eksekusi: kesepakatan, role & kriteria masuk
+
+- **TC = niat uji** (apa yang diuji & hasil teramati). **Plan per run = kesepakatan eksekusi** (bagaimana tepatnya: elemen UI dari knowledge, data terisi, mutasi terdaftar). Plan dibuat dari TC (`scripts/qa_plan.py init`), divalidasi (langkah plan ↔ langkah TC), lalu **disetujui user di awal** (`scripts/qa_plan_approve.mjs`) — persetujuan ini sekaligus izin mutasi. Langkah/mutasi di luar plan tidak dijalankan.
+- **1 run = 1 role.** TC multi-role masuk ke plan setiap role; TC role lain = NOT IN SCOPE pada run itu. Alur yang melibatkan beberapa role (A membuat → B memverifikasi) **dipecah** jadi bagian A/B dengan `Depends on`; run B memakai TAG data dari run A.
+- **Kriteria masuk eksekusi:** `Status: Ready`, `Blocked by: —`, platform cocok, akun role tersedia, data uji tersedia. Tidak terpenuhi → BLOCKED (bukan FAILED).
+- **Ringkasan fitur:** `python3 scripts/qa_feature_summary.py <fitur>` menggabungkan hasil terbaru setiap TC per role/platform (terburuk menang; role belum dijalankan = BLOCKED).
+
+## 6. Kalimat runner-ready (eksekutor web CLI — opsional)
+
+Bagian ini hanya untuk run cepat dengan runner CLI tanpa plan. Untuk eksekusi yang disepakati, tetap tulis TC sebagai niat uji dan letakkan detail UI di plan.
 
 Supaya TC bisa dijalankan dan diverifikasi otomatis tanpa ditebak, tulis Steps dan Expected `[UI]` dengan pola berikut.
 Cek dulu dengan `node .agents/skills/browser-qa-execution/scripts/universal_executor.js <file> --lint` (tanpa browser):

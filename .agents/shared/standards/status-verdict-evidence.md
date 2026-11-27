@@ -12,7 +12,7 @@
 | `NOT IN SCOPE` | Layer/TC sengaja tidak dipilih untuk run ini | tidak; tercatat di scope |
 | `SKIP WITH REASON` | Dikeluarkan atas keputusan user (mis. platform belum didukung) | tidak; tercatat |
 
-Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta alasan). FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
+Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta alasan). **Ringkasan fitur (1 run = 1 role):** status TC = terburuk dari hasil terbaru setiap role/platform yang diwajibkan TC (FAILED > BLOCKED > PARTIAL > SKIP > LOW > PASSED); role/platform yang belum dijalankan = BLOCKED; verdict fitur dihitung modul yang sama dari status gabungan (`scripts/qa_feature_summary.py`). FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
 
 ## 2. Pernyataan scope (wajib di setiap laporan)
 

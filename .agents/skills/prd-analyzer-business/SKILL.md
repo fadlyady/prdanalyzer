@@ -242,6 +242,11 @@ Untuk memastikan agent memperoleh pemahaman UI yang kaya dan tidak terjebak pada
       - `Mengacu pada Spesifikasi Teks PRD (Tier 3)`
   - Gunakan respons user sebagai *Single Source of Truth* yang mengikat.
 
+#### H2. Grounding UI Mobile (fitur dengan platform Android/iOS)
+- Sumber Tier 1 mobile: `profiles/<ALIAS>/knowledge/mobile/<package>/ui-knowledge.md` (layar, cara mencapai, jebakan, known issue) dan hasil probe `knowledge/mobile/live-analyzer/<package>/<ts>/`. Satu folder = satu package; knowledge app lain tidak boleh dipakai.
+- Knowledge belum ada / build berubah → minta user menjalankan probe **read-only** di Mac (`mobile-execution/probe/`, tanpa login atau dengan login yang disetujui; tidak ada aksi mutasi). Tanpa grounding, klaim layar/menu mobile diberi label `[ASUMSI]` dan masuk `01-questions.md`.
+- Analisa mencatat per role: akun uji yang dibutuhkan (1 run = 1 role saat eksekusi), data uji per role, dan alur yang melibatkan lebih dari satu role (akan dipecah A/B dengan `Depends on` di test case).
+
 #### I. Grounding Balik ke Dokumen Analisis PRD & Test Case
 - Hasil inspeksi browser dan triangulasi 3-tier langsung diintegrasikan ke dokumen PRD Analysis:
   - **Section 1 (Referensi Interface)**: Mencantumkan referensi live run `profiles/<ALIAS>/knowledge/web/live-analyzer/<app-slug>/latest.md` serta tangkapan layar manual `profiles/<ALIAS>/knowledge/web/<surface>/`.

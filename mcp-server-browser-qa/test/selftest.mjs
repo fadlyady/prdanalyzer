@@ -25,8 +25,8 @@ const p0 = await call('qa_set_mutation_permission', { allow_mutation: false }); 
 const rj = await raw('qa_init_browser', { targetUrl: 'https://example-production-host.invalid/', autoLaunch: false });
 ok(rj.isError && /DOMAIN_GUARD_REJECT/.test(rj.content[0].text), 'init ke host di luar allowlist ditolak sebelum launch');
 ok((await call('qa_get_mutation_ledger')).executed === 0, 'ledger kosong');
-const up = await call('qa_set_mutation_permission', { mode: 'full' }); ok(up.status === 'APPROVAL_REJECTED' && up.mode === 'safe', 'AI menaikkan mode ke full tanpa dialog user -> ditolak (fail-safe)');
-const up2 = await call('qa_set_mutation_permission', { allow_mutation: true, confirmed_by: 'user bilang ya' }); ok(up2.status === 'APPROVAL_REJECTED', 'confirmed_by teks dari AI bukan persetujuan sah');
+const up = await call('qa_set_mutation_permission', { mode: 'full' }); ok(up.status === 'PLAN_REQUIRED' && up.mode === 'safe', 'AI menaikkan mode ke full tanpa plan disetujui -> PLAN_REQUIRED, tetap safe');
+const up2 = await call('qa_set_mutation_permission', { allow_mutation: true, confirmed_by: 'user bilang ya' }); ok(up2.status === 'PLAN_REQUIRED', 'confirmed_by teks dari AI bukan persetujuan sah (izin = persetujuan plan)');
 const lp = await raw('qa_load_plan', { planPath: 'tidak-ada.plan.json' }); ok(lp.isError && /PLAN_REJECTED/.test(lp.content[0].text), 'plan tidak ada/tidak disetujui -> ditolak');
 ok((await call('qa_plan_status')).status === 'NO_PLAN', 'status plan tanpa plan');
 await client.close();
@@ -72,7 +72,7 @@ ok(!(await new ApprovalBroker({}, fake('reject')).request({ kind: 'action', opti
 ok(!(await new ApprovalBroker({}, { name: 't', available: () => ({ ok: true }), ask: async () => ({ timeout: true }) }).request({ kind: 'x' })).approved, 'broker: timeout -> ditolak');
 ok(!(await new ApprovalBroker({}, fake('approve_untagged')).request({ kind: 'action', options: ['approve', 'reject'] })).approved, 'broker: pilihan di luar opsi -> ditolak');
 // ---- 2d. Kunci plan ----
-const plan = { schema: 'qa-plan/v1', platform: 'web', feature: 'zz', mode: 'ask', approval_granularity: 'tc',
+const plan = { schema: 'qa-plan/v1', platform: 'web', feature: 'zz', role: 'owner', mode: 'ask', approval_granularity: 'tc',
   testcases: [{ id: 'WEB-ZZ-001', title: 't', priority: 'P1', steps: [
     { id: 'S1', action: 'navigate', target: { path: '/pelanggan' } },
     { id: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Contoh A' },

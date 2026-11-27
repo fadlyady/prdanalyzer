@@ -36,16 +36,28 @@ catch (e) { pyOut = String(e.stdout || ''); errs.push(...pyOut.split('\n').filte
 if (errs.length) { console.error(`Plan tidak valid — perbaiki dulu:\n- ${[...new Set(errs)].join('\n- ')}`); process.exit(1); }
 const warnings = pyOut.split('\n').filter(l => l.startsWith('PERINGATAN')).map(l => l.slice(12));
 
-const muts = {}; const untagged = [];
-for (const c of planCases(plan)) for (const s of c.steps || []) if (s.mutation && s.mutation.category !== 'navigation') { muts[s.mutation.category] = (muts[s.mutation.category] || 0) + 1; if (s.mutation.allowUntagged) untagged.push(`${c.id}/${s.id}`); }
+let sum = {};
+try { sum = JSON.parse(execFileSync('python3', [path.join(ROOT, 'scripts', 'qa_plan.py'), 'summary', planFile], { encoding: 'utf8' })); } catch (e) { sum = {}; }
+const muts = sum.mutations_by_category || {}; const untagged = sum.existing_data_changes || [];
+const MODE_TXT = { safe: 'safe — tanpa mutasi (langkah mutasi -> PARTIAL)', full: 'full — mutasi yang terdaftar di bawah langsung dijalankan (tanpa ditanya per aksi)',
+  full_external: 'full_external — full + kirim/broadcast hanya ke penerima allowlist', ask: 'ask — setiap mutasi terdaftar ditanyakan lagi saat dijalankan' };
+const short = (arr, n = 8) => arr.length > n ? [...arr.slice(0, n), `… (+${arr.length - n} lagi)`] : arr;
 const lines = [
-  `Fitur: ${plan.feature}   Plan: ${path.basename(planFile)}`,
-  `Mode: ${plan.mode}   Persetujuan mutasi: ${plan.approval_granularity === 'plan' ? 'sekali untuk seluruh plan' : plan.approval_granularity === 'tc' ? 'per TC saat dijalankan' : 'per aksi'}${plan.mode !== 'ask' ? ' (mode bukan ask: mutasi yang dideklarasikan langsung jalan)' : ''}`,
-  `Scope: ${(plan.testcases || []).length} TC, ${(plan.teardown || []).length} teardown, ${(plan.charters || []).length} charter`,
-  `Mutasi dideklarasikan: ${Object.entries(muts).map(([k, v]) => `${k}=${v}`).join(', ') || 'tidak ada'}`,
-  untagged.length ? `DATA TANPA TAG diizinkan pada: ${untagged.join(', ')}` : 'Edit/hapus hanya pada data ber-TAG.',
-  ...warnings.slice(0, 5).map(w => `Peringatan: ${w}`),
-  'Aksi di luar plan akan diblokir (PLAN_VIOLATION). Plan berubah = persetujuan batal.',
+  `Fitur: ${plan.feature}   Plan: ${path.basename(planFile)}   Platform: ${plan.platform || 'web'}`,
+  `Role run ini: ${plan.role}${plan.account ? ` (akun ${plan.account})` : ''} — 1 run = 1 role; role lain dijalankan di run terpisah.`,
+  `Mode: ${MODE_TXT[plan.mode] || plan.mode}`,
+  `Scope: ${(sum.testcases || []).length} TC dijalankan; ${(sum.blocked || []).length} BLOCKED (belum siap); ${(sum.not_in_scope || []).length} NOT IN SCOPE (role lain).`,
+  `Mutasi terdaftar: ${Object.entries(muts).map(([k, v]) => `${k}=${v}`).join(', ') || 'tidak ada'}`,
+  ...short((sum.mutations || []).map(m => `  • ${m.case}/${m.step} [${m.category}] ${m.desc}${m.existing_data ? ` — DATA YANG SUDAH ADA: ${m.existing_data}` : ''}`)),
+  untagged.length ? `Data yang sudah ada & akan diubah/dihapus (tertulis di skenario): ${untagged.length}` : 'Ubah/hapus hanya pada data yang dibuat run ini (ber-TAG).',
+  ...(sum.setup || []).length ? [`Setup data: ${(sum.setup || []).map(x => `${x.id} (${x.purpose})`).join('; ')}`] : [],
+  ...(sum.teardown || []).length ? [`Teardown (hapus data ber-TAG di akhir): ${(sum.teardown || []).join(', ')}`] : [],
+  ...(sum.charters || []).length ? [`Charter eksploratif dipilih: ${(sum.charters || []).join(', ')}`] : [],
+  ...(sum.device_actions || []).length ? [`Aksi device: ${short(sum.device_actions, 5).join('; ')}`] : [],
+  ...(sum.manual_steps || []).length ? [`Langkah manual QA (hasil maks. LOW CONFIDENCE): ${(sum.manual_steps || []).length}`] : [],
+  ...(sum.support_files || []).length ? [`File dikirim ke HP: ${(sum.support_files || []).join(', ')}`] : [],
+  ...warnings.slice(0, 4).map(w => `Peringatan: ${w}`),
+  'Aksi/mutasi di luar plan diblokir (PLAN_VIOLATION). Plan berubah = persetujuan batal.',
 ];
 console.log(lines.join('\n'));
 const broker = new ApprovalBroker(env);
@@ -55,8 +67,8 @@ const ttl = Number(env.QA_PLAN_APPROVAL_TTL_HOURS || 24);
 const approval = {
   plan_file: path.relative(ROOT, planFile), plan_sha256: sha256File(planFile), decision: 'approved',
   approved_by: env.QA_REVIEWER_NAME || os.userInfo().username, approved_at: new Date().toISOString(),
-  expires_at: new Date(Date.now() + ttl * 3600e3).toISOString(), channel: dec.channel, mode: plan.mode, granularity: plan.approval_granularity,
-  scope: (plan.testcases || []).map(c => c.id), mutations: muts, untagged_allowed: untagged,
+  expires_at: new Date(Date.now() + ttl * 3600e3).toISOString(), channel: dec.channel, mode: plan.mode, granularity: plan.approval_granularity, platform: plan.platform || 'web', role: plan.role,
+  scope: sum.testcases || (plan.testcases || []).map(c => c.id), mutations: muts, untagged_allowed: untagged,
 };
 approval.hmac = signApproval(ROOT, approval);
 fs.writeFileSync(approvalPath(planFile), JSON.stringify(approval, null, 2));

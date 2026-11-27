@@ -72,6 +72,7 @@ def main():
                     'exploratory': sum(1 for c in charters if str(c.get('verdict', '')).upper() not in ('', 'TIDAK DIJALANKAN'))},
         'release_recommendation': rec, 'verdict': v, 'review_status': 'REVIEWED' if os.path.isfile(os.path.join(run, 'review.json')) else 'DRAFT',
         'recommendation_reason': reason, 'roles': roles, 'exploratory_scenarios': charters,
+        'run_role': ((plan or {}).get('plan') or plan or {}).get('role') or (next(iter(roles)) if len(roles) == 1 else None), 'run_tag': meta.get('data_tag'),
         'evidence_files': [{'filename': f, 'scenario': f.split('_')[0], 'timestamp': '-'} for f in sorted(os.listdir(run)) if f.endswith('.png')],
         'scope_statement': f"Scope run: layer UI web untuk {counts['total'] - counts['skip'] - counts['not_in_scope']} dari {counts['total']} TC, environment {meta.get('environment', 'staging')}. Layer API/DB: NOT IN SCOPE kecuali dicatat di kolom layer.",
         'run_validity': 'INVALID' if invalid else 'VALID',

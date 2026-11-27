@@ -113,7 +113,7 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 │   * Tab yang sudah ada TIDAK dipakai (bisa milik aplikasi/run lain,    │
 │     dengan sesi login lain) dan TIDAK ditutup.                         │
 │   * Runner/MCP membuka SESI TERISOLASI sendiri (cookie, storage, cache │
-│     terpisah & kosong, mirip incognito) — satu sesi per akun/role.     │
+│     terpisah & kosong, mirip incognito) untuk SATU role/akun per run.   │
 │   * Akhir run: semua sesi run ditutup (login tidak tertinggal); Chrome │
 │     ditutup bila dibuka runner atau sudah idle.                        │
 │ - Kondisi B: BROWSER BELUM DIBUKA:                                     │
@@ -222,7 +222,7 @@ Sebelum runner Playwright mengeksekusi langkah pengujian, Senior QA wajib menyel
 1. **Kasus 1: Browser Google Chrome SUDAH Dibuka (Port 9222 Aktif)**:
    - Tab yang sudah terbuka **tidak dipakai dan tidak ditutup** — bisa milik aplikasi lain atau run lain dengan akun lain. Tidak perlu bertanya tab mana yang dipakai.
    - Runner CLI dan MCP selalu bekerja di **sesi terisolasi milik sendiri** (browser context baru: cookie/storage/cache terpisah, kosong saat dibuat). `--tab-index/--tab-url/--new-tab` (CLI) dan `selectedTabId` (MCP) diabaikan.
-   - **Satu sesi per akun**: setiap role/akun login di sesinya sendiri; berganti role = berganti sesi (tidak ada logout/reset, tidak mungkin terbawa login akun lain). Bila di sesi baru form login tidak muncul (login otomatis), akun tidak bisa dipastikan → TC `BLOCKED`.
+   - **1 run = 1 role, 1 akun**: run membuka satu sesi terisolasi untuk akun role run itu dan login sekali (tidak ada login/logout berulang). Role lain = run terpisah. Bila di sesi baru form login tidak muncul (login otomatis), akun tidak bisa dipastikan → TC `BLOCKED`.
    - Akhir run: semua sesi run ditutup (login tidak tersimpan di profil Chrome QA). Chrome QA ditutup bila diluncurkan runner/MCP atau tidak ada tab lain yang berisi halaman; tab aplikasi/run lain tidak disentuh.
 
 2. **Kasus 2: Browser Google Chrome BELUM Dibuka**:
@@ -309,6 +309,9 @@ Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi y
 - FAILED membawa `suggested_category` + saran untuk reviewer (tidak mengubah verdict). Di akhir run runner mencetak perintah `npm run qa:review -- <run> --init`; review.json berisi `hint` saran runner.
 - Ringkasan laporan memuat Low Confidence & Blocked (Total = jumlah semua kolom).
 - **Isolasi sesi (default setiap run)**: sesi terisolasi per akun (lihat Kasus 1); target tidak bisa diakses → semua TC `BLOCKED` (environment) + laporan tetap dibuat; browser/sesi putus di tengah run → TC berjalan & sisanya `BLOCKED` (bukan FAILED). Setiap TC di `qa_record_result` mencatat akun (nama variabel, bukan nilai) yang menjalankannya. `--keep-browser` hanya untuk debug.
+- **1 run = 1 role (runner CLI & MCP)**: file TC dengan >1 role → runner berhenti sebelum browser dibuka dan meminta `--role=<role>`; TC multi-role ikut di run setiap role-nya, TC role lain = NOT IN SCOPE run itu. MCP: `qa_login_role` role/akun kedua → `ONE_ROLE_PER_RUN`; plan berisi satu `role`.
+- **Izin mutasi sekali di awal**: CLI `--mutation-mode=full` → satu dialog berisi daftar langkah mutasi per TC (disetujui = dijalankan tanpa ditanya lagi; ditolak = run safe). `--mutation-mode=ask` = per langkah. MCP: mode non-safe hanya dari plan yang disetujui (`qa_set_mutation_permission` tanpa plan → `PLAN_REQUIRED`); plan: `python3 scripts/qa_plan.py init <TC> --platform web --role <role> --mode full` → validate → `node scripts/qa_plan_approve.mjs` → `qa_load_plan`. Ubah/hapus data yang sudah ada hanya bila datanya tertulis di skenario (`mutation.allowUntagged` + `mutation.data`).
+- **Kriteria masuk & dependency**: TC `Status` bukan Ready / `Blocked by` Q-PM → BLOCKED; `Depends on` (TC dipecah per role) dijalankan hanya bila bagian sebelumnya PASSED di run lain — TAG-nya tersedia sebagai `{{TAG:<ID>}}`. Gabungan semua run: `python3 scripts/qa_feature_summary.py <fitur>`.
 - **BLOCKED vs FAILED**: `BLOCKED` = TC **tidak dijalankan/tidak selesai** (akun/data belum ada, target tak bisa diakses, login gagal, langkah tak dikenali, navigasi tak sampai, browser putus). `FAILED` = TC **dijalankan** dan hasil teramati tidak sesuai Expected.
 Pola tambahan: "User telah login …" (dipenuhi gate login), "Tekan Enter … / Tunggu … selesai" (tunggu jaringan & spinner), "Berada di halaman A > B", "Klik dropdown filter "X"" lalu "Pilih opsi "Y"" / "Cari dan pilih opsi … "Y"" (opsi dicocokkan persis dulu).
 Expected yang diverifikasi: teks dalam kutip (± "tidak tampil"), **per kolom tabel** (`kolom "C" … seluruh/hanya … "V"` = setiap baris; `Tidak ada … "V"` = tidak satu baris pun; kata utuh), `selain "V" tidak ditampilkan` (setiap baris memuat V), kalimat bersyarat `Jika tidak ada … ("pesan")` hanya dicek saat tabel kosong. Kalimat tanpa teks teramati (mis. "indikator loading muncul") → `PASSED (LOW CONFIDENCE)`. Pola yang dikenali:

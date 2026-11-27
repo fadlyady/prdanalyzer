@@ -275,6 +275,9 @@ H.qa_set_mutation_permission = async (args) => {
   reloadPolicy();
   if (!mode && typeof allow_mutation !== 'boolean') return json({ status: 'CURRENT_POLICY', ...mutationGuard.summary(), approvalChannel: broker.status(), planLocked: Boolean(planLock), networkGuard: netGuard.summary() });
   const target = mode || (allow_mutation ? 'full' : 'safe');
+  if (!planLock && target !== 'safe' && reloadPolicy().QA_ALLOW_MODE_WITHOUT_PLAN !== 'true') {
+    return json({ status: 'PLAN_REQUIRED', requestedMode: target, reason: 'Izin mutasi diberikan sekali di awal lewat persetujuan plan (daftar mutasi per TC). Buat plan: python3 scripts/qa_plan.py init <02-testcases.md> --platform web --role <role> --mode full, setujui (node scripts/qa_plan_approve.mjs), lalu qa_load_plan.', ...mutationGuard.summary() });
+  }
   if (planLock && target !== 'safe') return json({ status: 'PLAN_LOCKED', reason: `Plan terkunci (${path.basename(planLock.file)}): mode mengikuti plan (${planLock.mode}). Ubah lewat plan baru + persetujuan ulang.`, ...mutationGuard.summary() }, true);
   if (target !== 'safe' && browserManager.activePage) {
     const dg = domainGuard.check(browserManager.activePage.url());
@@ -307,13 +310,18 @@ H.qa_login_role = async (args) => {
   if (!suffix && roles && roles.hasAmbiguity) return json({ status: 'NEEDS_DECISION', role, reason: `Role ${role} punya ${roles.count} kredensial — tanyakan user lalu panggil ulang dengan suffix.`, options: roles.options.map(o => ({ suffix: o.suffix, maskedUsername: o.maskedUsername })) });
   const creds = credentialVault.getCredentialsForRole(role, suffix);
   if (!creds || !creds.username) return json({ status: 'MISSING_CREDENTIAL', reason: `Kredensial role "${role}"${suffix ? ` (suffix ${suffix})` : ''} tidak ada di file rahasia profil.` }, true);
-  // Satu sesi terisolasi per akun: berganti role = berganti sesi, tidak pernah memakai login akun lain.
+  // 1 run = 1 role (keputusan user): sesi terisolasi untuk satu akun; role/akun lain = run baru.
   const sessionKey = `${String(role).toLowerCase()}:${creds.key}`;
-  const existing = browserManager.sessions.get(sessionKey);
-  if (existing && existing.loggedIn && !existing.page.isClosed()) {
+  if (planLock && planLock.role && String(role).toLowerCase() !== planLock.role) {
+    return json({ status: 'PLAN_VIOLATION', reason: `Plan ini untuk role ${planLock.role}; login role ${role} di luar plan (1 run = 1 role).` }, true);
+  }
+  const loggedIn = [...browserManager.sessions.entries()].find(([, v]) => v.loggedIn && !v.page.isClosed());
+  if (loggedIn && loggedIn[0] !== sessionKey) {
+    return json({ status: 'ONE_ROLE_PER_RUN', reason: `Run ini sudah login sebagai ${loggedIn[1].role} (${loggedIn[1].account}). 1 run = 1 role: qa_close_browser lalu mulai run baru untuk role ${role}.` }, true);
+  }
+  if (loggedIn) {
     await browserManager.openSession(sessionKey);
-    recorder.action({ tool: 'login', role, key: creds.key, status: 'SESSION_SWITCH' });
-    return json({ status: 'LOGIN_OK', verified: true, reused: true, role, keyUsed: creds.key, sessionKey, ...urlInfo(browserManager.activePage.url()), note: 'Beralih ke sesi terisolasi akun ini (login sudah diverifikasi sebelumnya di run ini).' });
+    return json({ status: 'LOGIN_OK', verified: true, reused: true, role, keyUsed: creds.key, sessionKey, ...urlInfo(browserManager.activePage.url()), note: 'Sudah login dengan akun ini di run ini.' });
   }
   if (!browserManager.browser) return json({ status: 'ERROR', reason: 'Browser belum siap — panggil qa_init_browser dulu.' }, true);
   await browserManager.openSession(sessionKey, { fresh: true });
@@ -584,7 +592,7 @@ H.qa_record_result = async (args) => {
   const warn = status === 'FAILED' && !args.failure_category ? 'failure_category kosong -> dianggap product sampai direview (M5).' : undefined;
   const planCase = planLock ? planLock.cases.get(tcId) : null;
   const rec = recorder.record({ id: tcId, title: args.title || planCase?.title || '', priority: args.priority || planCase?.priority || null, status, failure_category: args.failure_category || (status === 'FAILED' ? null : undefined),
-    layers: args.layers, notes: maskText(args.notes || ''), evidence: args.evidence || [], role: planCase?.role,
+    layers: args.layers, notes: maskText(args.notes || ''), evidence: args.evidence || [], role: planLock?.role || browserManager.currentSession?.role || planCase?.role,
     account: browserManager.currentSession?.account || null }); // akun (nama variabel, bukan nilai) yang menjalankan TC
   const scope = planLock ? [...planLock.cases.values()].filter(c => c.kind === 'tc').map(c => c.id) : null;
   return json({ status: 'RECORDED', result: rec, warning: warn, progress: scope ? { recorded: recorder.results.filter(r => scope.includes(r.id)).length, total: scope.length, missing: scope.filter(id => !recorder.results.some(r => r.id === id)) } : { recorded: recorder.results.length } });
@@ -599,6 +607,9 @@ H.qa_load_plan = async ({ planPath, featureName }) => {
   const env = reloadPolicy();
   const r = loadApprovedPlan(WORKSPACE_ROOT, planPath, env);
   if (!r.ok) return json({ status: 'PLAN_REJECTED', reason: r.reason }, true);
+  if ((r.plan.platform || 'web') !== 'web') return json({ status: 'PLAN_REJECTED', reason: `Plan untuk platform ${r.plan.platform}, bukan web.` }, true);
+  const lg = [...browserManager.sessions.values()].find(v => v.loggedIn);
+  if (lg && lg.role !== String(r.plan.role || '').toLowerCase()) return json({ status: 'PLAN_REJECTED', reason: `Run ini sudah login sebagai ${lg.role}; plan untuk role ${r.plan.role}. 1 run = 1 role.` }, true);
   try { mutationGuard.setMode(r.plan.mode, { actor: `plan-approval:${r.approval.approved_by}` }); }
   catch (e) { return json({ status: 'PLAN_REJECTED', reason: e.message }, true); }
   planLock = new PlanLock(r);

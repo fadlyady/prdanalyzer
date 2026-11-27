@@ -84,3 +84,9 @@ Audit & teardown: setiap mutasi dijalankan/diblokir dicatat di `mutation_ledger.
 Validasi DB setelah mutasi **opsional** (opt-in lewat skill `database-qa-validation`, butuh detail tabel/kondisi dari user) — tidak dipanggil otomatis.
 
 Self-test tanpa device/Chrome: `npm run selftest`.
+
+## Kesepakatan eksekusi (Nov 2026)
+- Eksekusi lewat plan qa-plan/v1 (android) yang disetujui user: `qa_load_plan`; aksi/mutasi/aksi device di luar plan = `PLAN_VIOLATION`.
+- Mode mutasi berasal dari plan (izin sekali di awal); tanpa plan `qa_set_mutation_permission` non-safe → `PLAN_REQUIRED`.
+- 1 run = 1 role: `qa_init_app` membersihkan data app sekali di awal run (`resetAppData`, default true); login role lain / `qa_reset_session` setelah login → `ONE_ROLE_PER_RUN`.
+- Tanpa plan, tap elemen tanpa label & ID diblokir.

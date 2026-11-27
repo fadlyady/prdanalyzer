@@ -7,7 +7,7 @@ description: >-
   install/upgrade decision, never downgrade), zero-leak credential login from .env with pre-login consent handling, active session mismatch gate,
   tiered Mutation Policy (QA_MUTATION_MODE safe | full | full_external; TAG-only update/delete, financial blocked, external sends only to allowlisted recipients, Safe Mode -> PARTIAL TEST WITH REASON) with a hard rule that mutations never use raw coordinate/vision taps (anchored coordinates relative to an ID/label element are allowed in full mode with before/after evidence), a mutation ledger with TAG teardown, optional opt-in DB validation,
   precondition readiness gate for manually prepared data, layered locators (resource-id > label > fuzzy > coordinate) with PASSED (LOW CONFIDENCE) flagging,
-  RBAC role batching with clean pm-clear reset, 5 mandatory mobile exploratory charters (double tap, background/kill-relaunch, rotation/font/dark mode,
+  execution only through an approved qa-plan/v1 (android) with one-time mutation consent, 1 run = 1 role with a one-time app-data reset at run start, optional mobile exploratory charters (double tap, background/kill-relaunch, rotation/font/dark mode,
   offline, interruption/back), evidence (screenshots, logcat, screen recording) in timestamped run folders, and a Word (.docx) audit report.
   Activate when the user asks to run mobile/Android/iOS app testing, execute test cases on a phone or emulator, or perform QA on the mobile app.
 ---
@@ -22,6 +22,16 @@ description: >-
 > - **Evidence & plan:** plan disimpan di `work/<ALIAS>/<fitur>/plans/`; run & laporan otomatis ke `runs/` dan `reports/` fitur itu. Knowledge UI di `profiles/<ALIAS>/knowledge/mobile/`.
 > - **Reviewer & verdict (D7):** user yang menjalankan workflow; laporan tanpa review berlabel `DRAFT` Verdict dihitung modul tunggal `scripts/lib/verdict.cjs`; review lewat `python3 scripts/qa_review.py <folder-run> --init` lalu tanpa `--init`.
 
+
+> [!IMPORTANT]
+> **Kesepakatan eksekusi (keputusan user 26–27 Nov 2026) — berlaku di atas aturan lama di bawah:**
+> 1. **Tidak ada langkah di luar kesepakatan.** Eksekusi hanya lewat **plan qa-plan/v1 (platform android)** yang dibuat dari `02-testcases.md` dan **disetujui user** (`node scripts/qa_plan_approve.mjs`, dialog). Setiap langkah plan menunjuk langkah TC (`tcStep`) atau baris Expected (`tcExpected`); aksi/mutasi/aksi device di luar plan = `PLAN_VIOLATION` (diblokir server).
+> 2. **Izin mutasi sekali di awal.** Mode mutasi = `mode` plan. Daftar mutasi per TC tampil di dialog persetujuan; mutasi yang tidak terdaftar tetap diblokir walau `full`. Tanpa plan, mode hanya `safe` (`qa_set_mutation_permission` non-safe → `PLAN_REQUIRED`). Ubah/hapus data yang **sudah ada** hanya bila datanya **tertulis di skenario TC** (`mutation.allowUntagged:true` + `mutation.data`).
+> 3. **1 run = 1 role.** Satu plan = satu role (+ akun opsional). Data app dibersihkan **sekali di awal run** (seperti baru install; APK & data server tetap), lalu login sekali. Tidak ada login/logout/`pm clear` berulang di tengah run (`qa_login_role` role lain / `qa_reset_session` setelah login → `ONE_ROLE_PER_RUN`). Role lain = run terpisah.
+> 4. **TC multi-role** (skenario sama untuk beberapa role) masuk ke plan setiap role; **TC alur lintas role** dipecah (bagian A/B, field `Depends on`): run B hanya jalan bila bagian A sudah PASSED di run lain, TAG data A diteruskan (`${TAG:<ID>}`). Hasil digabung: `python3 scripts/qa_feature_summary.py <fitur>`.
+> 5. **BLOCKED vs FAILED:** TC yang tidak dijalankan/tidak selesai (belum Ready, Blocked by Q-PM, dependency belum PASSED, data setup gagal, login tidak terverifikasi, langkah tak dikenal, device/sesi putus) = `BLOCKED`; `FAILED` hanya bila dijalankan & hasil tidak sesuai. Layer API/DB = `NOT IN SCOPE` (dicatat, tidak menurunkan status UI). Langkah manual QA → maksimal `PASSED (LOW CONFIDENCE)`.
+> 6. **Charter eksploratif opsional** — hanya bila dipilih di plan (`charters`) dan disetujui; selain itu laporan menulis "TIDAK DIJALANKAN".
+> 7. Tanpa plan, tap pada elemen **tanpa label & tanpa ID** diblokir (maksud aksi tidak bisa dipastikan).
 
 SOP **Senior QA Engineer** untuk mengeksekusi test case pada **aplikasi mobile staging di HP Android fisik (USB)** melalui MCP server **`mobile-qa-guard`** (Appium UiAutomator2). Pasangan dari skill `browser-qa-execution`.
 
@@ -52,10 +62,10 @@ SOP **Senior QA Engineer** untuk mengeksekusi test case pada **aplikasi mobile s
 | Tool | Gate | Fungsi |
 |---|---|---|
 | `qa_check_device_state` | 2 | Device adb, Appium, APK, versi terpasang, varian production di HP |
-| `qa_init_app` | 2 | Build Guard + keputusan install + grant izin + Appium + launch + folder run. Bisa mengembalikan `NEEDS_DECISION` |
+| `qa_init_app` | 2 | Build Guard + keputusan install + **bersihkan data app sekali di awal run** + grant izin + Appium + launch + folder run. Bisa mengembalikan `NEEDS_DECISION` |
 | `qa_list_available_roles` | 3 | Role di `.secrets/<ALIAS>.env` (username ter-masking, tanpa password) |
 | `qa_login_role` | 3 | Lewati layar izin pelacakan/onboarding, login. Password diketik server, tidak pernah ke AI |
-| `qa_set_mutation_permission` | 4 | Mode mutasi `safe` / `full` / `full_external` + `dataTag` (tanpa argumen = baca policy aktif) |
+| `qa_set_mutation_permission` | 4 | Baca policy aktif. Menaikkan mode tanpa plan → `PLAN_REQUIRED` (mode berasal dari plan yang disetujui) |
 | `qa_get_mutation_ledger` | 5 | Ringkasan mutasi dijalankan/diblokir per kategori, data dibuat, `mutation_ledger.jsonl`, petunjuk teardown |
 | `qa_inspect_screen` | – | Elemen interaktif (`ref`, `id`, `label`, `position`), teks, toast, Testability Score |
 | `qa_execute_action` | 4/5 | tap, long_press, double_tap, type, clear, scroll, swipe, back, hide_keyboard, wait. Mengembalikan `tier` & `confidence` |
@@ -64,16 +74,22 @@ SOP **Senior QA Engineer** untuk mengeksekusi test case pada **aplikasi mobile s
 | `qa_screen_recording` | 5 | Rekam layar per TC (mp4) |
 | `qa_device_control` | Charter | rotate, background, kill_relaunch, network_off/on, font_scale, dark_mode, restore |
 | `qa_navigate_home` | – | Kembali ke home anchor (back → relaunch) |
-| `qa_reset_session` | 6 | `pm clear` + grant izin + relaunch (reset antar role) |
+| `qa_reset_session` | 6 | `pm clear` + grant izin + relaunch — hanya sebelum login (setelah login: `ONE_ROLE_PER_RUN`, role lain = run baru) |
+| `qa_load_plan` / `qa_plan_status` | 4/7 | Kunci plan yang disetujui user (mode mutasi, role, langkah); kepatuhan plan |
 | `qa_push_support_file` | 1 | Kirim file `automate-support/` ke `/sdcard/Download/` |
 | `qa_close_app` | Post | Stop rekaman, restore setting device, terminate app, tutup sesi |
 
-### Fallback Engine: Plan Runner
-Jika agent tidak bisa memanggil tool MCP secara langsung (mis. sesi agent di cloud, atau IDE belum memuat MCP), agent **tetap menjalankan seluruh gate dengan user**, lalu menerjemahkan TC menjadi rencana eksekusi `work/<ALIAS>/<fitur>/plans/<feature>.plan.json` dan meminta user menjalankan di Mac:
+### Engine Eksekusi: Plan Runner (plan qa-plan/v1 yang disetujui)
+Alur baku (agent menyiapkan, **user** menyetujui & menjalankan di Mac):
 ```bash
-cd mcp-server-mobile-qa && node runner/run_plan.mjs .`work/<ALIAS>/<fitur>/plans/<feature>.plan.json`
+python3 scripts/qa_plan.py init work/<ALIAS>/<fitur>/02-testcases.md --platform android --role <role> --mode safe|full   # kerangka per role
+# agent mengisi do/assert/target dari ui-knowledge + qa_inspect_screen (tiap langkah: tcStep / tcExpected)
+python3 scripts/qa_plan.py validate work/<ALIAS>/<fitur>/plans/<fitur>.android.<role>.plan.json
+node scripts/qa_plan_approve.mjs work/<ALIAS>/<fitur>/plans/<fitur>.android.<role>.plan.json          # dialog persetujuan (izin mutasi di awal)
+cd mcp-server-mobile-qa && node runner/run_plan.mjs ../work/<ALIAS>/<fitur>/plans/<fitur>.android.<role>.plan.json
+python3 scripts/qa_feature_summary.py <fitur>     # setelah run semua role
 ```
-Runner memanggil tool `mobile-qa-guard` lewat protokol MCP, menghitung status per TC (aturan bagian 4), menjalankan charter di slot `{"charterSlot": true}`, lalu menulis `run_results.json`, `report_data.json`, dan laporan DOCX. Agent wajib meninjau hasil (termasuk screenshot charter visual) sebelum menyampaikan verdict. Format step: lihat header `runner/run_plan.mjs`; contoh plan tersimpan di `work/<ALIAS>/<fitur>/plans/*.plan.json` (lokal).
+Runner menolak plan yang belum disetujui/berubah setelah disetujui, memanggil `qa_load_plan`, membersihkan data app di awal run, login role plan sekali, lalu menjalankan TC sesuai plan. TC di `plan.blocked` → BLOCKED, `plan.not_in_scope` (role lain) → NOT IN SCOPE. Plan format lama: `python3 scripts/qa_plan.py migrate <plan-lama.json> --testcases <02-testcases.md> --role <role>` lalu lengkapi `tcStep`. Langkah plan memakai `mutation: {category, allowUntagged?, data?}` (bukan `isMutation`/`mutationType`).
 
 Field plan tambahan: `targets` (coba beberapa target berurutan — wajib untuk UI picker sistem yang berbeda antar device), `inspect` (simpan peta elemen layar ke folder run), `supportFiles` (push file `automate-support/` ke HP di awal run), `requireNewerThan` (tolak run bila build terpasang belum berisi fix), CLI `--apk <file>` dan `--install-policy <install|use_installed>`.
 
@@ -115,46 +131,40 @@ Field plan tambahan: `targets` (coba beberapa target berurutan — wajib untuk U
 │    terpasang atau minta APK terbaru. >1 APK -> tanya APK mana.            │
 │  - Foreground guard: app keluar ke launcher/app lain -> dicatat & kembali.│
 ├──────────────────────────────────────────────────────────────────────────┤
-│ GATE 3  CREDENTIAL, PRE-LOGIN & ACTIVE SESSION                            │
-│  - Resolver role .env sama dengan browser (sinonim bilingual, 3 kasus:    │
-│    cocok tunggal/ganda->tanya, tidak ada->minta update .env, role kosong  │
-│    ->WAJIB tanya, dilarang asumsi).                                       │
-│  - Pre-login: layar izin pelacakan/onboarding ditangani qa_login_role     │
-│    (default "Jangan izinkan"; ikuti TC jika TC menguji layar ini).        │
-│  - ACTIVE SESSION MISMATCH: status ALREADY_LOGGED_IN_OR_UNKNOWN -> TANYA: │
-│    (A) qa_reset_session lalu login role skenario, (B) lanjut sesi aktif.  │
+│ GATE 3  CREDENTIAL, SESI BERSIH & 1 RUN = 1 ROLE                         │
+│  - Resolver role .env sama dengan browser; role kosong/ambigu -> TANYA.  │
+│  - Awal run: data app dibersihkan SEKALI (seperti baru install) lalu     │
+│    login sekali dengan role plan. Form login tidak muncul setelah reset  │
+│    (ALREADY_LOGGED_IN_OR_UNKNOWN) -> akun tidak pasti -> TC BLOCKED.     │
+│  - Tidak ada ganti role/logout/pm clear di tengah run (ONE_ROLE_PER_RUN).│
+│  - Pre-login: izin pelacakan/onboarding ditangani qa_login_role.        │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ GATE 4  MUTATION POLICY (safe | ask | full | full_external)              │
-│  - Run SELALU mulai safe. Naik ke ask/full/full_external lewat           │
-│    qa_set_mutation_permission -> dialog persetujuan di komputer user     │
-│    (AI tidak bisa menyetujui; tanpa dialog/timeout = ditolak, tetap safe)│
-│  - ask: setiap aksi mutasi ditanyakan dulu (setujui sekali / semua di TC │
-│    ini / tolak / hentikan). .env QA_MUTATION_MAX = batas atas.           │
-│  - safe: mutasi diblokir server -> PARTIAL TEST WITH REASON + screenshot.│
-│  - full: create/update/delete/ubah status nyata di staging.              │
-│  - full_external: full + kirim/balas/broadcast HANYA bila penerima di    │
-│    layar cocok QA_TEST_RECIPIENT_ALLOWLIST.                              │
-│  - ATURAN KERAS: finansial diblokir (kecuali QA_FINANCIAL_SANDBOX);      │
-│    update/delete hanya data ber-TAG run; logout hanya bila eksplisit;    │
-│    koordinat mentah (xy) TIDAK PERNAH untuk mutasi; koordinat ber-anchor │
-│    (relativeTo id/label + side) boleh di full + evidence sebelum/sesudah.│
-│  - Langkah mutasi: isMutation=true / mutationType; data baru: {{TAG}}.   │
+│ GATE 4  MUTATION POLICY lewat PLAN yang disetujui (izin sekali di awal)  │
+│  - Run mulai safe. Mode ask/full/full_external hanya dari plan yang     │
+│    disetujui user (dialog berisi daftar mutasi per TC + data yang sudah │
+│    ada yang akan diubah). Tanpa plan -> PLAN_REQUIRED (tetap safe).      │
+│  - Mutasi tidak terdaftar / lebih berisiko dari deklarasi -> diblokir.  │
+│  - ATURAN KERAS tetap: finansial diblokir (kecuali QA_FINANCIAL_SANDBOX);│
+│    data yang sudah ada hanya bila tertulis di skenario; logout hanya    │
+│    bila eksplisit; koordinat mentah (xy) TIDAK PERNAH untuk mutasi;      │
+│    kirim/broadcast hanya full_external + QA_TEST_RECIPIENT_ALLOWLIST.    │
+│  - Aksi device (network/izin/kill/kamera), file ke HP, setup, teardown  │
+│    & charter wajib terdaftar di plan.                                   │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ GATE 5  PRECONDITION READINESS (data disiapkan manual)                    │
-│  - Tampilkan daftar precondition per TC (dan "Data Setup (API/DB)" sebagai│
-│    informasi). WAJIB minta user konfirmasi data sudah siap per TC/batch.  │
-│  - Belum siap -> SKIP WITH REASON. Langkah yang dilakukan di luar app     │
-│    (sistem/API/pelanggan via kanal eksternal) TIDAK dieksekusi agent: anggap     │
-│    precondition; jika hasilnya tidak terlihat di app -> FAILED/PARTIAL.   │
+│ GATE 5  KRITERIA MASUK & PRECONDITION                                    │
+│  - TC Status bukan Ready / Blocked by Q-PM -> BLOCKED (tidak dijalankan).│
+│  - Depends on belum PASSED di run lain -> BLOCKED.                       │
+│  - Data disiapkan manual: minta konfirmasi user; belum siap -> BLOCKED. │
+│  - Langkah di luar app: {"manual": ...} di plan (hasil maks. LOW).       │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ GATE 6  TRANSPARENT STATUS FLAGGING                                       │
 │  PASSED | PASSED (LOW CONFIDENCE) | FAILED | PARTIAL TEST WITH REASON |   │
 │  SKIP WITH REASON  (aturan detail di bagian 4)                            │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ GATE 7  RBAC ROLE BATCHING & CLEAN RESET                                  │
-│  - Kelompokkan TC per role; login 1x per batch.                           │
-│  - Ganti role -> qa_reset_session (pm clear) lalu qa_login_role.          │
-│  - Laporan dikelompokkan per role.                                        │
+│ GATE 7  1 RUN = 1 ROLE & RINGKASAN FITUR                                  │
+│  - Role lain = plan & run terpisah; TC multi-role ada di plan tiap role. │
+│  - Gabungan: qa_feature_summary.py -> status per TC = terburuk dari hasil│
+│    terbaru tiap role/platform; role belum dijalankan -> BLOCKED.        │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -183,19 +193,16 @@ Setelah package diketahui (Fase 2 `qa_init_app`), baca UI knowledge package ters
 2. `NEEDS_DECISION` → sampaikan pertanyaan + opsi apa adanya ke user, lalu panggil ulang dengan `udid` / `apkFile` / `installPolicy` sesuai jawaban.
 3. Sampaikan `notes` (mis. varian production terpasang, izin di-grant, framework).
 
-### Fase 3 — Kredensial, izin mutasi, precondition (Gate 3, 4, 5)
-1. `qa_list_available_roles` → resolusi role per TC (Gate 3). Role kosong → tanya user.
-2. Mode mutasi (Gate 4):
-   - Run selalu mulai **safe**. Tanyakan user mode yang diinginkan:
-     > *"Mode mutasi untuk run ini? (A) **ask** — mutasi boleh, tetapi setiap aksi mutasi saya tanyakan dulu lewat dialog; (B) **full** — create/update/delete nyata di staging tanpa ditanya per aksi (update/delete hanya data ber-TAG); (C) **full_external** — full + kirim/balas/broadcast hanya ke `QA_TEST_RECIPIENT_ALLOWLIST`; (D) **safe** — read-only."*
-     lalu `qa_set_mutation_permission {mode}` (plan runner: `"mutationMode"`). Menaikkan mode memunculkan **dialog persetujuan di komputer user** — persetujuan di chat tidak cukup. Respons `APPROVAL_REJECTED` → lanjut safe dan sampaikan ke user.
-   - Mode ask: `qa_execute_action` mutasi menunggu dialog; respons `PARTIAL TEST WITH REASON` (ditolak) atau `STOPPED_BY_USER` (hentikan run → TC sisa BLOCKED).
-   - `mutationType: "navigation"` tidak lagi menurunkan kategori create di mobile.
-   - Simpan `dataTag` dari respons: semua data yang dibuat WAJIB memuat TAG (`{{TAG}}` pada value `type`, `${TAG}` di plan). Edit/hapus hanya pada data ber-TAG (elemen/baris memuat TAG, atau ≤6 langkah setelah membuka data ber-TAG).
-3. Tampilkan precondition per TC dan minta konfirmasi kesiapan data (Gate 5).
+### Fase 3 — Role run, plan & izin mutasi (Gate 3, 4, 5)
+1. `qa_list_available_roles` → tentukan **role run ini** (1 run = 1 role). TC role lain → plan/run terpisah.
+2. Tanyakan user **mode mutasi** untuk run ini: (A) **safe** — tanpa mutasi; (B) **full** — mutasi yang terdaftar di plan langsung dijalankan; (C) **full_external** — full + kirim/broadcast ke `QA_TEST_RECIPIENT_ALLOWLIST`; (D) **ask** — tiap mutasi terdaftar ditanyakan lagi.
+3. `python3 scripts/qa_plan.py init <02-testcases.md> --platform android --role <role> --mode <mode>` → isi langkah (`do`/`assert`/`target` dari ui-knowledge & `qa_inspect_screen`; setiap langkah `tcStep`/`tcExpected`; mutasi `mutation.category`; data yang sudah ada: `allowUntagged:true` + `data` persis seperti di TC; langkah di luar app: `{"manual": ...}`; aksi device/file/setup/teardown/charter hanya yang dibutuhkan skenario).
+4. `python3 scripts/qa_plan.py validate <plan>` sampai VALID; tampilkan `summary` ke user.
+5. User menjalankan `node scripts/qa_plan_approve.mjs <plan>` (dialog di komputernya). Persetujuan = izin mutasi di awal; plan berubah = setujui ulang.
+6. Konfirmasi kesiapan data precondition per TC (Gate 5). Data yang dibuat run memakai TAG (`${TAG}` di plan).
 
-### Fase 4 — Eksekusi per role batch → per TC
-Untuk setiap batch role: `qa_login_role {role, suffix}` (tangani `ALREADY_LOGGED_IN_OR_UNKNOWN` lewat Active Session Mismatch Gate). Untuk setiap TC:
+### Fase 4 — Eksekusi (1 role) → per TC sesuai plan
+Runner: `qa_init_app` (data app dibersihkan sekali) → `qa_load_plan` → `qa_login_role` role plan (sekali). `ALREADY_LOGGED_IN_OR_UNKNOWN` = akun tidak pasti → run berhenti, TC BLOCKED. Mode MCP langsung (tanpa runner) mengikuti urutan yang sama dan setiap aksi menyertakan `tcId` + `stepId` plan. Untuk setiap TC:
 
 1. `qa_navigate_home` (atau buka `Deeplink` TC bila ada & sudah dikonfirmasi dev — hanya menggantikan navigasi precondition).
 2. Opsional `qa_screen_recording start` untuk TC Critical/High.
@@ -228,7 +235,7 @@ Prinsip:
 6a. **Teardown data**: akhir suite (mode bukan safe) → `qa_get_mutation_ledger`; bila `created` tidak kosong jalankan TC cleanup yang menghapus data ber-TAG (plan runner: `plan.teardown[]`, otomatis di akhir/saat error; lewati dengan `--skip-teardown`). Cantumkan ringkasan ledger di laporan.
 6. `qa_capture_evidence {tcId, step:"final", status}` (FAILED otomatis menyertakan logcat). Stop rekaman bila aktif.
 
-### Fase 5 — 5 Charter Exploratory Mobile (WAJIB di akhir suite)
+### Fase 5 — Charter Exploratory Mobile (OPSIONAL — hanya bila dipilih di plan & disetujui)
 | # | Charter | Eksekusi | Verifikasi |
 |---|---|---|---|
 | 1 | ⚡ Impatient User | `double_tap` pada CTA utama layar fitur (non-mutasi di Safe Mode; mutasi hanya bila diizinkan) | Tidak ada aksi ganda / layar ganda / crash |
@@ -267,13 +274,13 @@ Setiap charter: `qa_capture_evidence` + verdict (PASS / FAIL / OBSERVATION). Sel
 > Langkah ber-`expectNoGuard: true` dinyatakan gagal bila memicu guard event (app keluar ke launcher).
 | `FAILED` | Assertion [UI] gagal, elemen wajib tidak ada, crash/ANR, app keluar sendiri, perilaku tidak sesuai expected |
 | `PARTIAL TEST WITH REASON` | Layer dalam scope dicoba tetapi tidak tuntas: mutasi diblokir Safe Mode/aturan koordinat; locator ambigu; langkah di luar app tidak terverifikasi |
-| `BLOCKED` | Data precondition belum siap; kredensial role tidak ada; Q-PM terbuka/asumsi (`Blocked by`); binding/knowledge layar belum ada; device/environment bermasalah |
+| `BLOCKED` | TC **tidak dijalankan/tidak selesai**: belum Ready / `Blocked by` Q-PM; data precondition/setup belum siap; `Depends on` belum PASSED; kredensial role tidak ada / login tidak terverifikasi; binding/knowledge layar belum ada; langkah tak dikenal / PLAN_VIOLATION; device/sesi putus |
 | `NOT IN SCOPE` | Layer TC yang tidak dipilih di run ini (mis. [API]/[DB] saat run hanya UI mobile) |
-| `SKIP WITH REASON` | Platform bukan Android (fase 1); user memilih skip |
+| `SKIP WITH REASON` | Platform bukan Android (fase 1); user memilih skip (keputusan user, bukan karena data belum siap) |
 
 Setiap `FAILED` wajib `failure_category`: `product` (perilaku app salah), `script` (plan/locator salah), `environment` (device, jaringan, staging down), `data` (data uji tidak sesuai). Hanya `product` yang dihitung defect.
 
-UI lolos + layer [API]/[DB] tidak termasuk scope run → status run: `PASSED` (scope UI) dengan layer lain `NOT IN SCOPE`; status akhir TC digabung dengan run DB/API bila ada. Runner lama masih menulis PARTIAL untuk kasus ini — koreksi saat review (M5).
+UI lolos + layer [API]/[DB] tidak termasuk scope run → status run: `PASSED` (scope UI) dengan catatan layer lain `NOT IN SCOPE`; status akhir TC digabung dengan run DB/API bila ada. Langkah manual QA atau Expected [UI] tanpa assertion di plan → maksimal `PASSED (LOW CONFIDENCE)`.
 
 ---
 

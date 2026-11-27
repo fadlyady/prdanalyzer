@@ -33,6 +33,7 @@ Tujuan utama: Menghasilkan test case dengan **Coverage 3-Dimensi**, **Mandatory 
 - **UI & Interface Knowledge (Parallel 3-Tier Grounding)**:
   - **Tier 1 (Staging Live Reality)**: `profiles/<ALIAS>/knowledge/web/live-analyzer/<app-slug>/<timestamp>/` (mengacu pada app yang sesuai dan tanggal/timestamp terbaru).
   - **Tier 2 (Manual Screencaptures & Offline Knowledge)**: `profiles/<ALIAS>/knowledge/web/<surface>/` (tangkapan layar manual `.png`, `.jpg`, atau mockup offline).
+  - **Mobile (TC `Platforms: android`)**: `profiles/<ALIAS>/knowledge/mobile/<package>/ui-knowledge.md` (nama layar, cara mencapai, jebakan, known issue) + `knowledge/mobile/live-analyzer/<package>/<ts>/` (hasil probe). Langkah TC mobile memakai nama layar/elemen dari knowledge ini — **bukan** hierarki menu web. Knowledge belum ada → minta probe read-only (`mobile-execution/probe/`) atau tandai `Blocked by: binding mobile`.
   - **Tier 3 (PRD & TRD Text Grounding)**: Dokumen spesifikasi tertulis PRD/TRD.
 - **Technical & API Contracts**: `profiles/<ALIAS>/knowledge/api/` (kontrak) / `knowledge/db/` (skema) (OpenAPI, Postman, DB schema).
 - **Target Output Test Cases**:
@@ -231,6 +232,7 @@ Ikuti `.agents/shared/standards/testcase.md`. Header file wajib memuat versi & r
 
 Aturan tambahan:
 - Header field selalu `- **Nama**:` tanpa sufiks dalam kurung (parser browser & mobile membacanya sama).
+- **Siap dieksekusi (kesepakatan run):** satu TC = satu niat uji; `Role` boleh beberapa (skenario sama per role: `{{role:owner}}, {{role:agent}}`). Alur yang butuh beberapa role berurutan (A membuat → B memverifikasi) **dipecah** jadi dua TC (`…-001A`, `…-001B`) dengan `- **Depends on**: <ID bagian A>`; data penghubung memakai `{{TAG}}`. Langkah yang mengubah data yang sudah ada wajib menyebut datanya (nama/nilai) dan diberi `[MUTATION:...]`. Kondisi awal (sudah login, data tersedia) masuk Precondition; langkah di luar aplikasi ditulis sebagai precondition/manual. TC baru `Status: Ready` hanya bila tidak menunggu Q-PM.
 - Layer `[API]`/`[DB]` hanya memakai nama operasi/tabel yang ada di `profiles/<ALIAS>/knowledge/api|db` atau dokumen sumber; selain itu
   narasi fungsional `[Service/Contract] ...`.
 - TC turunan AC berlabel `[ASUMSI]` / `[PENDING Q-xx]` wajib `Blocked by` yang sesuai.
