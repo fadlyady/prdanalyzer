@@ -7,12 +7,12 @@
 | `PASSED` | Semua layer dalam scope tervalidasi, confidence tinggi | positif |
 | `PASSED (LOW CONFIDENCE)` | Lolos via fuzzy/koordinat/penilaian visual | P1/P2 → maks. Conditional |
 | `PARTIAL TEST WITH REASON` | Layer dalam scope dicoba tetapi tidak tuntas (mutasi diblokir, locator ambigu); sebut layernya | P1/P2 → maks. Conditional |
-| `FAILED` | Expected tidak terpenuhi; wajib `failure_category`: product / script / environment / data | hanya `product` = defect |
-| `BLOCKED` | Q-PM terbuka, asumsi, data/akun belum siap, binding belum ada, environment down | P1/P2 → maks. Conditional |
+| `FAILED` | TC **dijalankan** dan Expected tidak terpenuhi; wajib `failure_category`: product / script / environment / data | hanya `product` = defect |
+| `BLOCKED` | TC **tidak dijalankan / tidak selesai**: Q-PM terbuka, asumsi, data/akun belum siap, binding belum ada, environment down (target tak bisa diakses, browser putus), login gagal / akun tidak bisa dipastikan, langkah tak dikenali, navigasi tak sampai | P1/P2 → maks. Conditional |
 | `NOT IN SCOPE` | Layer/TC sengaja tidak dipilih untuk run ini | tidak; tercatat di scope |
 | `SKIP WITH REASON` | Dikeluarkan atas keputusan user (mis. platform belum didukung) | tidak; tercatat |
 
-FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
+Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta alasan). **Ringkasan fitur (1 run = 1 role):** status TC = terburuk dari hasil terbaru setiap role/platform yang diwajibkan TC (FAILED > BLOCKED > PARTIAL > SKIP > LOW > PASSED); role/platform yang belum dijalankan = BLOCKED; verdict fitur dihitung modul yang sama dari status gabungan (`scripts/qa_feature_summary.py`). FAILED kategori script/environment/data diperbaiki lalu dijalankan ulang; selama belum, diperlakukan sebagai BLOCKED.
 
 ## 2. Pernyataan scope (wajib di setiap laporan)
 
@@ -54,6 +54,14 @@ verdict, menulis `report_data.json`, laporan `reports/Report_<run>_REVIEWED.docx
 | `mutation_ledger.jsonl` | mutasi dijalankan/diblokir + teardown data ber-TAG |
 | `manifest.json` | sha256 setiap file evidence |
 | `review.json` | reviewer (runner), waktu, koreksi status (sebelum → sesudah + alasan), keputusan |
+| `actions.jsonl` / `run_results.json` | jejak aksi & assertion; hasil akhir per TC (`qa_record_result`) |
+| `plan_snapshot.json` + `plan_conformance.json` | plan yang dijalankan (sha256, disetujui siapa/kapan/lewat apa) + langkah dijalankan/diblokir/pelanggaran |
+| `network_signals.json` | keputusan network guard, request gagal, console error |
+
+**Persetujuan & validitas run (Gate 4/7):** menaikkan mode mutasi dan mutasi di mode `ask` hanya sah lewat dialog persetujuan
+di komputer user (tercatat di `mutation_ledger.jsonl`: `APPROVED`/`REJECTED`, channel, waktu). Ada `PLAN_VIOLATION`,
+`NAV_CLAIM_VIOLATION`, `DOMAIN_VIOLATION`, atau mutasi tanpa persetujuan di mode ask → run **INVALID**: verdict ditahan
+(`INSUFFICIENT DATA`) sampai reviewer mengakui (`acknowledge_violations: true` + catatan di `review.json`).
 
 Laporan & verdict dibangkitkan hanya dari file di atas. Laporan tanpa `review.json` berlabel `DRAFT`.
 

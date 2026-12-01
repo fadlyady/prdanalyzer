@@ -95,4 +95,61 @@ function registerRun(root, loc, entry) {
   return f;
 }
 
-module.exports = { parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun };
+/**
+ * Daftar role dari field Role TC: "{{role:owner}}, {{role:agent}}" / "owner, agent" -> ['owner','agent'].
+ * Satu TC boleh menyebut >1 role (skenario sama diuji per role) -> TC masuk ke run setiap role itu.
+ */
+function rolesOf(roleField) {
+  const raw = String(roleField || '').trim();
+  if (!raw) return [];
+  const tagged = [...raw.matchAll(/\{\{\s*role\s*:\s*([^}]+?)\s*\}\}/gi)].map(m => m[1]);
+  const list = tagged.length ? tagged : raw.split(/\s*(?:,|;|\/|\bdan\b|\band\b)\s*/i);
+  return [...new Set(list.map(r => r.trim().toLowerCase()).filter(Boolean))];
+}
+
+/**
+ * Hasil per TC dari semua run fitur (runs/index.json -> report_data.json tiap run), terbaru dulu.
+ * Dipakai untuk ketergantungan antar run (Depends on) dan ringkasan fitur gabungan.
+ */
+function featureResults(root, loc) {
+  if (!loc || loc.mode !== 'work') return {};
+  const f = path.join(loc.runsDir, 'index.json');
+  if (!fs.existsSync(f)) return {};
+  let idx; try { idx = JSON.parse(fs.readFileSync(f, 'utf-8')); } catch (e) { return {}; }
+  const out = {};
+  for (const r of idx.runs || []) {
+    if (!r.path) continue;
+    const rd = path.join(root, r.path, 'report_data.json');
+    if (!fs.existsSync(rd)) continue;
+    let d; try { d = JSON.parse(fs.readFileSync(rd, 'utf-8')); } catch (e) { continue; }
+    const when = r.finished_at || r.registered_at || '';
+    for (const [grp, items] of Object.entries(d.roles || {})) {
+      for (const it of items || []) {
+        (out[it.id] = out[it.id] || []).push({ status: it.status, run_id: r.run_id, run_path: r.path, run_role: d.run_role || it.role || grp,
+          run_tag: d.run_tag || (d.mutation && d.mutation.tag) || null, finished_at: when, reviewed: d.review_status === 'REVIEWED' });
+      }
+    }
+  }
+  for (const k of Object.keys(out)) out[k].sort((a, b) => String(b.finished_at).localeCompare(String(a.finished_at)));
+  return out;
+}
+
+/** Kriteria masuk eksekusi: Status Ready & tidak menunggu Q-PM (Blocked by khusus layer non-UI tidak menahan UI). null = siap. */
+function notReadyReason(tc) {
+  const st = String(tc.tc_status || tc.status || '').trim().toLowerCase();
+  if (st && !['ready', 'siap'].includes(st)) return `Status TC "${tc.tc_status || tc.status}" (belum Ready)`;
+  const b = String(tc.blocked_by || '').trim();
+  if (b && !['—', '-', '–', 'none', 'tidak ada'].includes(b.toLowerCase())) {
+    if (/\blayer\b/i.test(b) && !/\bUI\b/.test(b)) return null;
+    return `Blocked by: ${b}`;
+  }
+  return null;
+}
+
+/** Hasil PASSED terbaru untuk TC tertentu (ketergantungan antar run) atau null. */
+function latestPassed(root, loc, tcId) {
+  const list = featureResults(root, loc)[tcId] || [];
+  return list.find(x => /^PASSED/.test(String(x.status || ''))) || null;
+}
+
+module.exports = { parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };

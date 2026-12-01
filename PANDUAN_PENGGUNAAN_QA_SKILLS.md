@@ -288,35 +288,33 @@ Bayangkan memiliki robot tester yang duduk di depan browser Google Chrome asli, 
 
 Fitur Unggulan & Gerbang Keamanan:
 - **Zero Browser Management Overhead**: Menghubungkan atau membuka Chrome port 9222 secara otomatis, dan menutupnya setelah tes selesai.
-- **Safe Mode Mutation Guard**: Bertanya kepada user sebelum melakukan aksi ubah data (CREATE/EDIT/DELETE) agar database staging tidak terkotori jika pengujian hanya bersifat *read-only*.
-- **Anti Tab Hijacking**: Memastikan URL aktif di browser cocok dengan aplikasi yang ingin diuji sebelum aksi dijalankan.
-- **Zero Password Leak**: Password diinjeksi langsung ke form HTML tanpa pernah dikirimkan ke dalam prompt/teks chat LLM.
+- **Mutasi dengan persetujuan**: run selalu mulai *safe*. Mode **ask** = setiap aksi ubah data ditanyakan lewat dialog di komputer Anda; **full dengan plan** = Anda menyetujui plan sekali, lalu hanya langkah di plan yang dijalankan. AI tidak bisa menyetujui sendiri.
+- **Kunci plan**: aksi/TC di luar plan yang disetujui diblokir (`PLAN_VIOLATION`) dan tercatat; plan berubah = wajib setujui ulang.
+- **Network guard**: request ubah data (PUT/PATCH/DELETE) di luar aksi yang disetujui dibatalkan — pengaman untuk tombol ikon/dropdown yang tidak terdeteksi.
+- **Anti Tab Hijacking & Isolasi Akun**: hanya host staging dari profil; tab yang sudah terbuka (aplikasi/run lain) tidak dipakai dan tidak ditutup. Setiap akun/role berjalan di sesi browser terisolasi sendiri (seperti incognito) yang ditutup di akhir run, sehingga login tidak terbawa antar run maupun antar akun.
+- **Kesepakatan eksekusi (web & mobile):** 1 run = 1 role (TC multi-role ikut di run setiap role; role lain = run terpisah). Izin mutasi ditanyakan **sekali di awal** (daftar langkah mutasi per TC; plan yang disetujui untuk MCP & mobile, dialog di awal untuk runner CLI). TC tidak siap / dependency belum PASSED → BLOCKED. Gabungkan hasil semua run: `python3 scripts/qa_feature_summary.py <fitur>`. Mobile: data app dibersihkan sekali di awal run lalu login sekali.
+- **Zero Password Leak**: password diisi server langsung ke form, login diverifikasi; AI hanya melihat username tersamar.
+- **Hasil jujur**: expected diverifikasi; elemen tidak ada = FAILED, langkah tak dikenali = BLOCKED, expected tak bisa dicek = PARTIAL — tidak ada PASSED tanpa bukti.
 
 #### B. Kapan Harus Digunakan?
 - Saat fitur sudah ter-deploy di server staging/development dan siap diverifikasi langsung di antarmuka web.
 - Saat ingin memverifikasi file testcase Markdown secara otomatis tanpa perlu mengklik manual berulang-ulang.
 
 #### C. Prasyarat & Persiapan
-1. Browser Google Chrome terinstal di komputer.
-2. File kredensial login telah terdaftar di `.secrets/<ALIAS>.env` lokal (misal: `USER_OWNER_MAIN=xxx`, `PASS_OWNER_MAIN=yyy`).
-3. File testcase berformat Markdown (`.md`) yang ingin dijalankan telah tersedia di `work/<ALIAS>/<fitur>/`.
+1. Browser Google Chrome terinstal di komputer, dan sesi dijalankan di komputer itu (dialog persetujuan muncul di layar Anda).
+2. Kredensial & URL di `.secrets/<ALIAS>.env` (mis. `USER_OWNER_1`, `PASS_OWNER_1`, `E2E_BASE_URL_STAGING`, `QA_STAGING_HOSTS`, `QA_PROD_HOSTS_DENY`).
+3. File testcase `.md` di `work/<ALIAS>/<fitur>/`. Expected `[UI]` sebaiknya memuat teks yang terlihat dalam tanda kutip (mis. toast `"Data berhasil disimpan"`) agar bisa diverifikasi otomatis.
 
 #### D. Panduan Langkah demi Langkah (Step-by-Step)
-1. **Langkah 1: Jalankan Perintah**:
-   ```text
-   Tolong jalankan pengujian live staging menggunakan skill /browser-qa-execution 
-   untuk file `work/<ALIAS>/<fitur>/`test-cases-filter-data.md.
-   ```
-2. **Langkah 2: Konfirmasi Target URL & Izin Mutasi**:
-   AI akan mengonfirmasi URL target dan bertanya:
-   > *"Apakah aksi CREATE/EDIT/DELETE diizinkan pada sesi pengujian ini? (Ya: Full Test / Tidak: Safe Mode Read-Only)"*
-   Jawab sesuai kebutuhan Anda.
-3. **Langkah 3: Eksekusi Berjalan**: Chrome akan terbuka dan menjalankan aksi secara otomatis.
-4. **Langkah 4: Hasil & Bukti**:
-   Semua screenshot disimpan di folder bertanda waktu:
-   `work/<ALIAS>/<fitur>/runs/run_<Fitur>_<Timestamp>/` (fitur belum di-`init`: `browser-execution/automate-result/`)
-   Laporan audit eksekutif Word dibuat otomatis:
-   `Report_<Fitur>_<Timestamp>.docx`
+1. **Jalankan**: *"Jalankan pengujian browser untuk `work/<ALIAS>/<fitur>/02-testcases.md`."*
+2. **Pilih mode mutasi** saat ditanya: *safe* (read-only), *ask* (setiap mutasi ditanyakan), atau *full dengan plan*.
+3. **Full dengan plan** (disarankan untuk regresi yang mengubah data):
+   - AI menyusun plan: `python3 scripts/qa_plan.py init …` lalu mengisi langkah dari halaman nyata, dan `python3 scripts/qa_plan.py validate …`.
+   - Anda membaca ringkasannya lalu menyetujui di terminal Anda: `npm run qa:approve-plan -- work/<ALIAS>/<fitur>/plans/<fitur>.web.plan.json` (dialog muncul; berlaku 24 jam).
+   - AI menjalankan hanya langkah plan; setiap mutasi mengikuti persetujuan (sekali per plan / per TC / per aksi sesuai plan).
+4. **Saat dialog muncul**: baca TC, langkah, tombol, dan status TAG data. *Setujui sekali*, *Setujui semua mutasi TC ini*, *Tolak* (langkah jadi PARTIAL), atau *Hentikan run*. Tidak dijawab 3 menit = ditolak.
+5. **Hasil & bukti**: folder run `work/<ALIAS>/<fitur>/runs/run_<fitur>_<waktu>/` (screenshot, `run_results.json`, `actions.jsonl`, `mutation_ledger.jsonl`, `plan_conformance.json`). Laporan: `python3 scripts/qa_mcp_report.py <folder-run>` → `reports/Report_<run>.docx`.
+6. **Review (D7)**: `npm run qa:review -- <folder-run> --init` → isi `review.json` (run INVALID wajib `acknowledge_violations`) → `npm run qa:review -- <folder-run>`.
 
 ---
 
@@ -706,7 +704,7 @@ di device <SERIAL_HP>.
 | 1 Test case | Rekap TC valid / invalid / skip iOS | Perbaiki TC invalid atau setujui lanjut dengan yang valid |
 | 2 Device & Build | Pilih HP (jika >1), pilih APK (jika >1), install/upgrade? | HP lebih baru dari APK → pilih **pakai build terpasang** atau taruh APK terbaru |
 | 3 Kredensial | Akun mana untuk role X (jika >1 di `.secrets/<ALIAS>.env`)? / Sesi aktif beda role? | Pilih akun sesuai TC. Jika sesi aktif beda role → pilih **reset & login ulang** |
-| 4 Mode mutasi | `QA_MUTATION_MODE` di `.secrets/<ALIAS>.env` sudah diset? Jika ya, agent tidak bertanya (hanya banner). Jika belum: `full` / `full_external` / `safe` | Regression penuh → `full` (update/delete hanya data ber-TAG, finansial diblokir). Perlu kirim pesan/broadcast → `full_external` + isi `QA_TEST_RECIPIENT_ALLOWLIST`. Belum yakin → `safe` |
+| 4 Mode mutasi | Run selalu mulai `safe`. Agent menanyakan `ask` / `full` / `full_external` / `safe`; **persetujuan diberikan lewat dialog di komputer Anda** (bukan di chat) | Regression penuh → `full` (update/delete hanya data ber-TAG, finansial diblokir). Perlu kirim pesan/broadcast → `full_external` + isi `QA_TEST_RECIPIENT_ALLOWLIST`. Belum yakin → `safe` |
 | 5 Data precondition | Data per TC sudah siap? | Jawab jujur; TC yang datanya belum siap → SKIP |
 
 **Langkah 7.4 — Biarkan berjalan**
@@ -787,7 +785,9 @@ Runner/AI bisa keliru menilai (contoh nyata: error state "Terjadi kesalahan" ter
 | `READY_WITH_WARNING` / "UI tree app kosong" | HP terkunci atau pop-up/overlay menutupi app | Buka kunci HP, tutup pop-up, ulangi |
 | Semua TC gagal di langkah "Kembali ke home" | Layar awal tidak terbaca sebagai home | Pastikan app terbuka di home saat mulai, HP tidak terkunci, lalu ulangi |
 | `Target ambigu: 2 kandidat` | Ada 2 elemen bernama sama (mis. tab "Semua" & chip "Semua") | Normal — pengaman. AI memilih dengan `index`/`ref` sesuai konteks TC |
-| Status `PARTIAL ... Safe Mode` | Mode mutasi `safe` | Sesuai desain. Ulangi dengan `QA_MUTATION_MODE=full` bila memang diperlukan |
+| Status `PARTIAL ... Safe Mode` | Mode mutasi `safe` | Sesuai desain. Minta agent menaikkan mode (`ask`/`full`) lalu setujui di dialog |
+| `APPROVAL_REJECTED` / `tidak disetujui user` | Dialog ditolak, tidak dijawab (180 dtk), atau sesi tidak bisa menampilkan dialog | Jalankan di Mac dengan layar aktif; cek `npm run qa:approval-test` |
+| `PLAN_VIOLATION` | Agent mencoba aksi/TC di luar plan yang disetujui | Sesuai desain (diblokir). Perbaiki plan → setujui ulang → jalankan ulang |
 | Status `PARTIAL ... data ber-TAG` | Edit/hapus pada data tanpa TAG run | Buat data uji dengan `{{TAG}}` dulu di TC, atau longgarkan `QA_REQUIRE_DATA_TAG` |
 | Status `PARTIAL ... full_external` / penerima | Kirim/broadcast di mode `full`, atau penerima tidak di allowlist | Pakai `full_external` + isi `QA_TEST_RECIPIENT_ALLOWLIST` dengan nomor/kontak uji |
 | Status `PARTIAL ... finansial` | Bayar/top up/potong kuota | Aturan keras. Hanya `QA_FINANCIAL_SANDBOX=true` bila staging memakai payment sandbox |

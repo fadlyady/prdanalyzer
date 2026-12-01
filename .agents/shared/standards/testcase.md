@@ -13,11 +13,12 @@ kebenaran; Excel adalah hasil ekspor.
 | Priority / Type / Status | `P1`–`P4` / Functional, Negative, Boundary, Security, Concurrency, Exploratory / Draft, Ready |
 | Platforms | `web`, `android`, `ios`, `api`, `db` (satu atau lebih) |
 | Layers | layer yang punya expected: `UI`, `API`, `DB`, `LOG` |
-| Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli |
-| Blocked by | `Q-xx` / `assumption` / `—` |
-| Test data | `{{data.<set>}}` dari `profiles/<ALIAS>/data/sets.yaml`; data buatan run memakai `{{TAG}}` |
+| Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli. Skenario sama untuk beberapa role: `{{role:owner}}, {{role:agent}}` (dijalankan di run setiap role, harus lolos di semua) |
+| Blocked by | `Q-xx` / `assumption` / `—` (bukan `—` → TC tidak dijalankan = BLOCKED; `Q-xx (binding layer DB/LOG saja)` tidak menahan UI) |
+| Depends on | opsional: ID bagian TC lain yang harus PASSED lebih dulu di run lain (alur lintas role dipecah A/B), mis. `WEB-ORD-ASG-POS-001A` |
+| Test data | `{{data.<set>}}` dari `profiles/<ALIAS>/data/sets.yaml` (data non-sensitif); data orang/penerima/nomor/akun dari file data uji `.secrets/<ALIAS>.env` lewat `{{secret:KEY}}` / `{{secret:KEY#n.name}}` / `{{secret:KEY#n.phone}}` (nilai tidak pernah ditulis di TC); tanggal relatif `{{date:+35d\|id-long}}`; data buatan run memakai `{{TAG}}`. Kelengkapan dicek `qa_readiness.py tc` (data di-skip → `Blocked by: data ...`) |
 | Precondition | kondisi awal bernomor |
-| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]` |
+| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]`. Ubah/hapus data yang SUDAH ADA wajib menyebut datanya (nama/nilai) di skenario — hanya data yang tertulis yang boleh disentuh |
 | Expected | baris per layer: `[UI] ...`, `[API] ...`, `[DB] ...`, `[LOG] ...`, masing-masing diakhiri label sumber |
 | Capture | nilai runtime untuk layer lain, mis. `order_id ← nomor order pada [UI]` |
 | DB check | opsional, terstruktur: `target=db:main; tabel=<t>; kunci=<k>; kondisi=<...>; timeout=60s` |
@@ -73,3 +74,47 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 | 21 | test_data | `Test data` |
 
 Untuk tools internal yang hanya menerima 15 kolom, hapus kolom 16–21. `--verify` membandingkan Excel vs Markdown 1-ke-1.
+
+## 5. Eksekusi: kesepakatan, role & kriteria masuk
+
+- **TC = niat uji** (apa yang diuji & hasil teramati). **Plan per run = kesepakatan eksekusi** (bagaimana tepatnya: elemen UI dari knowledge, data terisi, mutasi terdaftar). Plan dibuat dari TC (`scripts/qa_plan.py init`), divalidasi (langkah plan ↔ langkah TC), lalu **disetujui user di awal** (`scripts/qa_plan_approve.mjs`) — persetujuan ini sekaligus izin mutasi. Langkah/mutasi di luar plan tidak dijalankan.
+- **1 run = 1 role.** TC multi-role masuk ke plan setiap role; TC role lain = NOT IN SCOPE pada run itu. Alur yang melibatkan beberapa role (A membuat → B memverifikasi) **dipecah** jadi bagian A/B dengan `Depends on`; run B memakai TAG data dari run A.
+- **Kriteria masuk eksekusi:** `Status: Ready`, `Blocked by: —`, platform cocok, akun role tersedia, data uji tersedia. Tidak terpenuhi → BLOCKED (bukan FAILED).
+- **Ringkasan fitur:** `python3 scripts/qa_feature_summary.py <fitur>` menggabungkan hasil terbaru setiap TC per role/platform (terburuk menang; role belum dijalankan = BLOCKED).
+
+## 6. Kalimat runner-ready (eksekutor web CLI — opsional)
+
+Bagian ini hanya untuk run cepat dengan runner CLI tanpa plan. Untuk eksekusi yang disepakati, tetap tulis TC sebagai niat uji dan letakkan detail UI di plan.
+
+Supaya TC bisa dijalankan dan diverifikasi otomatis tanpa ditebak, tulis Steps dan Expected `[UI]` dengan pola berikut.
+Cek dulu dengan `node .agents/skills/browser-qa-execution/scripts/universal_executor.js <file> --lint` (tanpa browser):
+setiap TC diprediksi `RUNNABLE` / `BLOCKED` / `PARTIAL` / `LOW CONFIDENCE` beserta langkah yang perlu ditulis ulang.
+
+| Kebutuhan | Pola langkah |
+| --- | --- |
+| Navigasi | `Akses menu A > B > C.` |
+| Isi field | `Pada input "Label/placeholder", masukkan "nilai".` |
+| Buka dropdown | `Klik dropdown filter "Nama dropdown".` |
+| Pilih opsi | `Pilih opsi "Label persis di UI".` / `Cari dan pilih opsi "Label".` |
+| Klik | `Klik tombol "Label persis".` (label selalu dalam kutip) |
+| Checkbox | `Tekan checkbox pada data pertama` / `… pilih semua` |
+| Tunggu | `Tunggu hingga loading selesai.` / `Tekan Enter.` |
+
+- Kondisi awal (sudah login, data tersedia) masuk **Precondition**, bukan Steps.
+- Label opsi/tombol ditulis **persis** seperti di UI (mis. `"Opsi A/Opsi B"`, bukan singkatan `"Opsi A"`). Beda nama = TC perlu disesuaikan, bukan defect.
+- Langkah yang mengubah data tetap diberi `[MUTATION:<kategori>]`.
+
+| Expected `[UI]` | Arti verifikasi |
+| --- | --- |
+| `Seluruh baris kolom "C" mengandung "v"` | setiap baris memuat v (substring, tidak peka huruf) — untuk pencarian |
+| `Seluruh baris kolom "C" hanya menampilkan "V"` | setiap baris bernilai V utuh ("Active" ≠ "Inactive") — untuk status/enum |
+| `Tidak ada data … "V"` | tidak satu baris pun memuat V |
+| `… selain "V" tidak ditampilkan` | setiap baris memuat V |
+| `Jika tidak ada … ("Pesan kosong")` | dicek hanya saat tabel kosong |
+| `Muncul pesan "Teks"` | teks tampil di halaman |
+| `Indikator loading muncul … selesai` | lulus bila runner mengamati indikator loading muncul lalu hilang |
+| `Jumlah data ter-update …` | lulus bila isi tabel berubah setelah filter/pencarian |
+| `Data … lain tidak ditampilkan` | setiap baris terkait nilai filter/pencarian terakhir |
+
+Kalimat lain tanpa teks teramati (mis. "data bisa diaktifasi") tidak bisa dibuktikan otomatis → `PASSED (LOW CONFIDENCE)`
+atau `PARTIAL`; ganti dengan teks/pesan yang benar-benar tampil.

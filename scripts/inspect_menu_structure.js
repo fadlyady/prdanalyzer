@@ -927,7 +927,8 @@ async function main() {
       }
     }
 
-    const hasOtp = (await page.locator('input[name*="otp" i], input[placeholder*="otp" i], text="Verifikasi", text="OTP"').count()) > 0;
+    const hasOtp = ((await page.locator('input[name*="otp" i], input[placeholder*="otp" i], input[autocomplete="one-time-code"]').count().catch(() => 0)) > 0)
+      || ((await page.getByText(/^\s*(verifikasi|kode otp|otp)\b/i).count().catch(() => 0)) > 0); // CSS & text= tidak boleh dicampur
     if (hasOtp) {
       console.log(`\x1b[35m[HUMAN HANDSHAKE] Terdeteksi verifikasi OTP/CAPTCHA di browser Chrome!\x1b[0m`);
       console.log(`Silakan masukkan kode OTP / selesaikan CAPTCHA langsung pada browser. Script menunggu hingga 30 detik...`);

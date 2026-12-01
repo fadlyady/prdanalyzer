@@ -56,7 +56,7 @@ def parse_markdown(md_path):
             expected = expected_match.group(1).strip() if expected_match else ""
 
             # Extract priority
-            prio_match = re.search(r'\*{0,2}(?:Priority|Prioritas)\*{0,2}\s*[:\-]\s*([^\n]+)', body, re.IGNORECASE)
+            prio_match = re.search(r'\*{0,2}(?:Priority|Prioritas)\*{0,2}\s*[:\-]\s*([^\n|]+)', body, re.IGNORECASE)
             priority = prio_match.group(1).replace('*', '').strip() if prio_match else "P1"
 
             # Split numbered/bullet steps accurately even with indentation or leading spaces
@@ -64,6 +64,10 @@ def parse_markdown(md_path):
             clean_steps = [s.strip() for s in raw_splits if s.strip()]
 
             plat_match = re.search(r'\*{0,2}Platforms?\*{0,2}\s*[:\-]\s*([^\n]+)', body, re.IGNORECASE)
+            # Kriteria masuk & ketergantungan antar run (standar testcase): Depends on, Blocked by, Status
+            dep_match = re.search(r'\*{0,2}(?:Depends on|Bergantung pada)\*{0,2}\s*[:\-]\s*([^\n]+)', body, re.IGNORECASE)
+            blk_match = re.search(r'\*{0,2}Blocked by\*{0,2}\s*[:\-]\s*([^\n|]+)', body, re.IGNORECASE)
+            st_match = re.search(r'\*{0,2}Status\*{0,2}\s*[:\-]\s*([A-Za-z]+)', body, re.IGNORECASE)
 
             testcases.append({
                 "id": tc_id,
@@ -73,7 +77,10 @@ def parse_markdown(md_path):
                 "priority": priority,
                 "steps": clean_steps,
                 "expected": expected,
-                "platforms_raw": plat_match.group(1).replace('*', '').strip() if plat_match else ""
+                "platforms_raw": plat_match.group(1).replace('*', '').strip() if plat_match else "",
+                "depends_on": re.findall(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9]*', dep_match.group(1)) if dep_match else [],
+                "blocked_by": blk_match.group(1).replace('*', '').strip() if blk_match else "",
+                "tc_status": st_match.group(1).strip() if st_match else ""
             })
 
     # 2. If no ### blocks, check for markdown tables (| ID | Title | Role | ...)
@@ -246,7 +253,10 @@ def validate_testcase_contract(tc, index=1):
         "target_url": target_url,
         "priority": priority,
         "steps": steps,
-        "expected": expected
+        "expected": expected,
+        "depends_on": tc.get("depends_on") or [],
+        "blocked_by": tc.get("blocked_by") or "",
+        "tc_status": tc.get("tc_status") or ""
     }
 
     is_valid = len(errors) == 0

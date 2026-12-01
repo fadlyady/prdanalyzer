@@ -44,9 +44,18 @@ def main():
     if '--init' in sys.argv:
         if os.path.exists(rv):
             sys.exit('review.json sudah ada; edit file itu.')
-        need = [{'id': s['id'], 'status': s.get('status'), 'failure_category': s.get('failure_category') or '',
-                 'reason': ''} for s in items if str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED'))]
-        json.dump({'reviewer': '', 'reviewed_at': '', 'corrections': need, 'decision': None, 'decision_reason': '', 'notes': ''},
+        need = []
+        for s in items:
+            if not str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED')):
+                continue
+            c = {'id': s['id'], 'status': s.get('status'), 'failure_category': s.get('failure_category') or '', 'reason': ''}
+            if s.get('suggested_category'):  # saran runner — reviewer tetap memutuskan (tidak terisi otomatis)
+                c['hint'] = f"saran runner: {s['suggested_category']} — {s.get('suggestion', '')}"
+            need.append(c)
+        tmpl = {'reviewer': '', 'reviewed_at': '', 'corrections': need, 'decision': None, 'decision_reason': '', 'notes': ''}
+        if data.get('run_validity') == 'INVALID':
+            tmpl['acknowledge_violations'] = False
+        json.dump(tmpl,
                   open(rv, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
         print(f'review.json dibuat ({len(need)} TC perlu dicek: FAILED/LOW/PARTIAL/BLOCKED). Isi reviewer, cek screenshot, koreksi, lalu jalankan tanpa --init.')
         return
@@ -74,6 +83,9 @@ def main():
                           + (f" ({after['failure_category']})" if after['failure_category'] else '') + (f": {c.get('reason')}" if c.get('reason') else ''))
             applied.append({'id': s['id'], 'before': before, 'after': after, 'reason': c.get('reason', '')})
 
+    if review and data.get('run_validity') == 'INVALID' and not review.get('acknowledge_violations'):
+        sys.exit('Run INVALID (pelanggaran plan/guard atau mutasi tanpa persetujuan). Periksa plan_conformance.json & mutation_ledger.jsonl, '
+                 'lalu isi "acknowledge_violations": true dan jelaskan di "notes" sebelum verdict dilepas.')
     v = compute_verdict(items, data.get('risks'), reviewed=bool(review))
     decision = (review or {}).get('decision')
     if decision and decision != v['verdict'] and not str(review.get('decision_reason') or '').strip():
@@ -89,6 +101,8 @@ def main():
     reason = verdict_summary(v)
     if decision and decision != v['verdict']:
         reason = f"Keputusan reviewer: {decision} (hasil hitung: {v['verdict']}). Alasan: {review['decision_reason']}. " + reason
+    if data.get('run_validity') == 'INVALID':
+        reason = f"Run INVALID diakui reviewer ({review.get('notes') or 'tanpa catatan'}). " + reason
     data['recommendation_reason'] = reason
     data['qa_lead'] = f"{review['reviewer']} (reviewer)"
     review['reviewed_at'] = review.get('reviewed_at') or datetime.now(timezone.utc).isoformat()

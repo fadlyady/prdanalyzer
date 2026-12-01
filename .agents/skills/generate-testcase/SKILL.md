@@ -33,6 +33,7 @@ Tujuan utama: Menghasilkan test case dengan **Coverage 3-Dimensi**, **Mandatory 
 - **UI & Interface Knowledge (Parallel 3-Tier Grounding)**:
   - **Tier 1 (Staging Live Reality)**: `profiles/<ALIAS>/knowledge/web/live-analyzer/<app-slug>/<timestamp>/` (mengacu pada app yang sesuai dan tanggal/timestamp terbaru).
   - **Tier 2 (Manual Screencaptures & Offline Knowledge)**: `profiles/<ALIAS>/knowledge/web/<surface>/` (tangkapan layar manual `.png`, `.jpg`, atau mockup offline).
+  - **Mobile (TC `Platforms: android`)**: `profiles/<ALIAS>/knowledge/mobile/<package>/ui-knowledge.md` (nama layar, cara mencapai, jebakan, known issue) + `knowledge/mobile/live-analyzer/<package>/<ts>/` (hasil probe). Langkah TC mobile memakai nama layar/elemen dari knowledge ini — **bukan** hierarki menu web. Knowledge belum ada → minta probe read-only (`mobile-execution/probe/`) atau tandai `Blocked by: binding mobile`.
   - **Tier 3 (PRD & TRD Text Grounding)**: Dokumen spesifikasi tertulis PRD/TRD.
 - **Technical & API Contracts**: `profiles/<ALIAS>/knowledge/api/` (kontrak) / `knowledge/db/` (skema) (OpenAPI, Postman, DB schema).
 - **Target Output Test Cases**:
@@ -231,6 +232,7 @@ Ikuti `.agents/shared/standards/testcase.md`. Header file wajib memuat versi & r
 
 Aturan tambahan:
 - Header field selalu `- **Nama**:` tanpa sufiks dalam kurung (parser browser & mobile membacanya sama).
+- **Siap dieksekusi (kesepakatan run):** satu TC = satu niat uji; `Role` boleh beberapa (skenario sama per role: `{{role:owner}}, {{role:agent}}`). Alur yang butuh beberapa role berurutan (A membuat → B memverifikasi) **dipecah** jadi dua TC (`…-001A`, `…-001B`) dengan `- **Depends on**: <ID bagian A>`; data penghubung memakai `{{TAG}}`. Langkah yang mengubah data yang sudah ada wajib menyebut datanya (nama/nilai) dan diberi `[MUTATION:...]`. Kondisi awal (sudah login, data tersedia) masuk Precondition; langkah di luar aplikasi ditulis sebagai precondition/manual. TC baru `Status: Ready` hanya bila tidak menunggu Q-PM.
 - Layer `[API]`/`[DB]` hanya memakai nama operasi/tabel yang ada di `profiles/<ALIAS>/knowledge/api|db` atau dokumen sumber; selain itu
   narasi fungsional `[Service/Contract] ...`.
 - TC turunan AC berlabel `[ASUMSI]` / `[PENDING Q-xx]` wajib `Blocked by` yang sesuai.
@@ -255,8 +257,13 @@ Aturan tambahan:
    - Susun data uji BVA (3-value untuk Critical/High, 2-value untuk Medium, EP untuk Low).
    - Pastikan partisi valid BVA melebur ke dalam Happy Path.
 5. **Tulis Markdown (sumber kebenaran)**: `work/<ALIAS>/<fitur>/02-testcases.md` sesuai bagian 9 dan standar testcase.
-6. **Ekspor Excel**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md` lalu `--verify`.
-7. **🛑 Cross-File Consistency Verification Gate & Pelaporan**:
+6. **🛑 Kebutuhan data lengkap di tahap ini (keputusan user 2026-12-01)**:
+   - Jalankan `python3 scripts/qa_readiness.py tc work/<ALIAS>/<fitur>/02-testcases.md` → `01-data-requirements.md` (Tersedia / Kurang / Di-skip per item: `{{data.*}}` sets.yaml, `{{secret:KEY}}` .secrets, `{{role:x}}`, file uji).
+   - **Sumber data**: data uji yang menyangkut orang/penerima/nomor/akun **mengacu ke file data uji di `.secrets/<ALIAS>.env`** dan ditulis di TC/plan sebagai rujukan `{{secret:KEY}}`, `{{secret:KEY#n.name}}`, `{{secret:KEY#n.phone}}` — nilainya tidak pernah ditulis di TC, sets.yaml, atau plan. `sets.yaml` hanya data non-sensitif. Tanggal relatif pakai `{{date:+35d|id-long}}` (bukan tanggal tetap).
+   - Item **Kurang** → tampilkan ke user dan minta dilengkapi **sebelum** lanjut. Item yang user putuskan di-skip → `python3 scripts/qa_readiness.py tc <file> --mark-blocked` (TC Ready terdampak diberi `Blocked by: data ...`).
+   - Dilarang memakai data di luar yang tertulis di TC/sets.yaml/.secrets saat eksekusi nanti (guard mengunci nilai sesuai plan).
+7. **Ekspor Excel**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md` lalu `--verify`.
+8. **🛑 Cross-File Consistency Verification Gate & Pelaporan**:
    - **Verifikasi Integritas 1-ke-1**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md --verify` wajib `VERIFY OK`.
    - **Uji parser**: `python3 .agents/skills/mobile-qa-execution/scripts/parse_mobile_testcase.py <file> --platform android` dan/atau `python3 .agents/skills/browser-qa-execution/scripts/parse_testcase.py <file>` harus `PASSED` untuk TC platform terkait.
    - **Strict Grep-Before-Answer**: Dilarang menyebutkan kode Test Case ID, nomor baris, atau nama tabel dalam percakapan tanpa melakukan pencarian eksak (`grep_search` / `view_file`) ke file fisik terlebih dahulu untuk mencegah halusinasi kode ID.

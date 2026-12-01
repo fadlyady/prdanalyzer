@@ -7,7 +7,7 @@ description: >-
   integrates supplementary test data from browser-execution/automate-support/ with mandatory scenario-data mapping gates,
   applies Target URL & Browser State Resolution Gate (if browser is open: verifies active tab title & URL before running to prevent tab hijacking; if browser is closed: asks for target URL variable from .env or auto-discovers it, asks for target user variable, and launches Chrome directly to target URL),
   verifies credentials against .env with 3-tier checks (multi-credential disambiguation gate for duplicate role prefixes, missing credential alert instructing user to update .env, and active session mismatch gate to switch user vs stay on current role), applies 100% domain-agnostic universal step execution,
-  applies a tiered Mutation Policy (QA_MUTATION_MODE safe | full | full_external; asks once only when not configured) where full runs CREATE/UPDATE/DELETE for real on staging with hard rails (TAG-only update/delete, financial blocked, external sends only to allowlisted recipients, staging-only domains) and safe flags mutation steps as PARTIAL TEST WITH REASON, plus a mutation ledger and optional (opt-in) DB validation, handles multi-role RBAC execution,
+  applies a tiered Mutation Policy (safe | ask | full | full_external; every run starts safe and raising the mode requires the user's approval in an OS dialog, ask mode confirms every mutation, full testing runs only an approved, hash-locked plan with PLAN_VIOLATION for anything outside it, plus a network guard that aborts unapproved mutating requests) where full runs CREATE/UPDATE/DELETE for real on staging with hard rails (TAG-only update/delete, financial blocked, external sends only to allowlisted recipients, staging-only domains) and safe flags mutation steps as PARTIAL TEST WITH REASON, plus a mutation ledger and optional (opt-in) DB validation, handles multi-role RBAC execution,
   applies transparent status flagging (PASSED, FAILED, SKIP WITH REASON, PARTIAL TEST WITH REASON for backend/DB steps and safe-mode skipped mutations),
   runs 5 exploratory testing charters via MCP browser tools and records only real results (never default PASS), archives screenshots into timestamped run directories,
   and compiles executive corporate Word (.docx) audit reports without embedded images into browser-execution/automate-result/.
@@ -44,6 +44,10 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
 - **Penyimpanan Data Pendukung Uji (*Supplementary Test Data*)**:
   `./browser-execution/automate-support/` (dengan fallback ke `./automate-support/`).
   - Menyimpan berkas data pengujian beragam: data katalog produk, daftar kontak CSV upload, template caption, file DOCX/PDF sampel, payload JSON.
+- **Knowledge Selector per Aplikasi (dibaca PERTAMA saat menyusun plan)**:
+  - `profiles/<ALIAS>/knowledge/web/selectors/registry.json` (+ `SELECTORS.md`, `README.md`): target terverifikasi per halaman, aturan pemanggilan, pola UI (modal/popup/combobox), kategori mutasi per tombol, isu yang diketahui.
+  - Alat: `python3 scripts/qa_selectors.py lookup|hints|harvest|render|validate --alias <ALIAS>`.
+  - Entri `verified` dipakai langsung; `inspected`/`candidate`/`stale` dan langkah BARU wajib dikonfirmasi `qa_snapshot`. Jangan menebak ulang selector yang sudah ada di registry.
 - **UI & Navigation Knowledge (Parallel 3-Tier Grounding)**:
   - `profiles/<ALIAS>/knowledge/web/live-analyzer/<app-slug>/<timestamp>/` (hasil live inspection run terbaru berbasis app/host).
   - `profiles/<ALIAS>/knowledge/web/<surface>/` (tangkapan layar manual offline).
@@ -51,18 +55,18 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
 - **Konfigurasi Environment & Kredensial Role**:
   `.secrets/<ALIAS>.env` (profil aktif dari `.secrets/<ALIAS>.env` → `QA_ACTIVE_PROFILE`) (memuat variabel target URL seperti `BASE_URL`, `STAGING_URL`, atau `E2E_BASE_URL_STAGING`, serta kredensial `USER_<ROLE>_<n>`, `PASS_<ROLE>_<n>`).
 - **Mesin Eksekusi & Guard (Dual Engine)**:
-  - **Primary Engine (Hard Guardrail via MCP)**: `browser-qa-guard` MCP Server (`mcp-server-browser-qa/src/index.js`)
-    * `qa_check_browser_state`: Memeriksa port CDP 9222 & mendaftar tab terbuka (Gate 2).
-    * `qa_init_browser`: Peluncuran Chrome & penegakan Domain Allowlist (Gate 2).
-    * `qa_list_available_roles`: Deteksi role dari `.secrets/<ALIAS>.env` dengan password ter-masking (Gate 3).
-    * `qa_set_mutation_permission`: Mengatur mode mutasi `safe | full | full_external` + mengembalikan `dataTag` (Gate 4).
-    * `qa_get_mutation_ledger`: Ringkasan mutasi dijalankan/diblokir + petunjuk teardown data ber-TAG (Gate 5).
-    * `qa_login_role`: Injeksi form login DOM langsung tanpa membocorkan password ke prompt AI (Gate 3).
-    * `qa_execute_action`: Eksekusi aksi klik/ketik dengan interceptor mutasi otomatis (Gate 4).
-    * `qa_assert_element`: Verifikasi UI state visible/contains_text/url_contains (Gate 5).
-    * `qa_capture_evidence`: Pengambilan screenshot otomatis berformat terstandar (Gate 5).
-    * `qa_reset_session`: Pembersihan cookies & web storage antar role (Gate 6).
-    * `qa_close_browser`: Penutupan browser Chrome secara bersih (Post-flight).
+  - **Primary Engine (Hard Guardrail via MCP)**: `browser-qa-guard` MCP Server (`mcp-server-browser-qa/src/index.js`) — jalur utama untuk hasil yang akurat.
+    * `qa_check_browser_state`: port CDP 9222 & daftar tab (path saja, host disamarkan) (Gate 2).
+    * `qa_init_browser`: luncurkan/sambung Chrome dengan `urlVar` (nama variabel URL di file rahasia profil — AI tidak perlu tahu host), domain allowlist, network guard (Gate 2/4).
+    * `qa_list_available_roles` / `qa_login_role`: role tersamar; login diisi server lalu **diverifikasi** (`LOGIN_OK`/`LOGIN_FAILED`); role ambigu → `NEEDS_DECISION` (Gate 3).
+    * `qa_set_mutation_permission`: mode `safe | ask | full | full_external`; **menaikkan mode memunculkan dialog persetujuan di komputer user** (Gate 4).
+    * `qa_load_plan` / `qa_plan_status`: kunci plan yang disetujui user; aksi di luar plan = `PLAN_VIOLATION` (Gate 7).
+    * `qa_snapshot` / `qa_read_text`: membaca halaman (elemen interaktif ber-`ref`, heading, dialog, toast, teks tersamar) — jangan menebak selector.
+    * `qa_navigate`: pindah halaman via `path`/`urlVar` dengan domain guard.
+    * `qa_execute_action`: click, dblclick, fill, select, check, uncheck, press, keyboard, upload, hover, reload, scroll, wait_for_selector — target semantik `{ref|testId|role+name|label|placeholder|text}`; elemen ambigu → `AMBIGUOUS` (tidak ditebak); guard mutasi + network guard + persetujuan (Gate 4/7).
+    * `qa_assert_element`: visible, not_visible, contains_text, text_visible, text_not_visible, value_equals, attribute_equals, count_equals, enabled, disabled, url_contains — hasil `PASSED/FAILED` + nilai aktual + screenshot saat gagal (Gate 5).
+    * `qa_record_result`: hasil akhir per TC → `run_results.json` (Gate 5). `qa_get_page_signals`: console error & request gagal (bahan `failure_category`).
+    * `qa_capture_evidence`, `qa_get_mutation_ledger`, `qa_reset_session` (Gate 6: buang sesi aktif → sesi kosong baru; ganti role cukup `qa_login_role`, sesi terpisah per akun), `qa_close_browser` (tulis `plan_conformance.json`, `network_signals.json`, reset ke safe).
   - **Fallback Engine (Local CLI Scripts)**:
     * Universal Agnostic Executor: `./.agents/skills/browser-qa-execution/scripts/universal_executor.js`
     * Test Runner Bridge & Chrome Auto-Discovery: `./.agents/skills/browser-qa-execution/scripts/test_runner_bridge.js`
@@ -110,17 +114,12 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 │   otomatis bernavigasi ke halaman tersebut setelah memvalidasi domain  │
 │   allowlist staging untuk mencegah pembajakan/kebocoran ke produksi.   │
 │ - Kondisi A: BROWSER SUDAH DIBUKA (Port 9222 aktif):                   │
-│   * Mesin membaca seluruh tab terbuka via CDP (GET /json).             │
-│   * Tampilkan tab aktif saat ini: [Judul Tab] ([URL Tab]).             │
-│   * WAJIB BERTANYA KE USER:                                            │
-│     "Browser Google Chrome aktif terdeteksi dengan tab saat ini:       │
-│      '[Judul Halaman]' ([URL]).                                        │
-│      Apakah tab ini yang ingin digunakan untuk pengujian?              │
-│      (A) Gunakan tab aktif saat ini.                                   │
-│      (B) Buka tab baru dengan URL target pengujian.                    │
-│      (C) Pilih dari daftar tab lain yang terbuka."                     │
-│   * TAB CLEANUP: Tutup tab-tab sisa pengujian sebelumnya agar memori   │
-│     ringan dan hanya menyisakan 1 tab kerja aktif.                     │
+│   * Tab yang sudah ada TIDAK dipakai (bisa milik aplikasi/run lain,    │
+│     dengan sesi login lain) dan TIDAK ditutup.                         │
+│   * Runner/MCP membuka SESI TERISOLASI sendiri (cookie, storage, cache │
+│     terpisah & kosong, mirip incognito) untuk SATU role/akun per run.   │
+│   * Akhir run: semua sesi run ditutup (login tidak tertinggal); Chrome │
+│     ditutup bila dibuka runner atau sudah idle.                        │
 │ - Kondisi B: BROWSER BELUM DIBUKA:                                     │
 │   * Langkah 1 (Resolusi Variabel URL):                                 │
 │     Agent WAJIB bertanya variabel URL mana yang digunakan dari .env    │
@@ -151,22 +150,30 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 │ - Active Session Mismatch Gate: Jika browser sudah login tetapi role   │
 │   aktif BERBEDA: Tanya opsi penanganan (Logout & Re-login vs Lanjut).  │
 ├────────────────────────────────────────────────────────────────────────┤
-│ GATE 4: MUTATION POLICY GATE (safe | full | full_external)             │
-│ - Mode diambil dari .env QA_MUTATION_MODE. Jika diset, agent TIDAK     │
-│   bertanya ulang: tampilkan banner mutationPolicy (dari                │
-│     qa_init_browser).                                                  │
-│ - Jika belum diset: tanya user sekali (A) full (B) full_external (C)   │
-│   safe.                                                                │
-│ - safe: aksi mutasi diblokir -> PARTIAL TEST WITH REASON.              │
-│ - full: create/update/delete/ubah status dijalankan nyata di staging.  │
-│ - full_external: full + kirim/broadcast HANYA ke                       │
-│   QA_TEST_RECIPIENT_ALLOWLIST                                          │
-│ - ATURAN KERAS (semua mode): finansial diblokir (kecuali sandbox);     │
-│   update/delete hanya pada data ber-TAG run; logout hanya bila         │
-│     eksplisit;                                                         │
-│   host staging dari .env saja, QA_PROD_HOSTS_DENY selalu ditolak;      │
-│   keluar dari staging saat run -> mode dipaksa safe.                   │
-│ - Data baru WAJIB memakai dataTag ({{TAG}}); bersihkan di akhir run.   │
+│ GATE 4: MUTATION POLICY GATE (safe | ask | full | full_external)       │
+│ - Run SELALU mulai safe. Naik ke ask/full/full_external hanya lewat     │
+│   dialog persetujuan di komputer user (bukan jawaban di chat). Tanpa    │
+│   dialog / timeout = ditolak. .env QA_MUTATION_MAX = batas atas.        │
+│ - safe: mutasi diblokir -> PARTIAL TEST WITH REASON.                    │
+│ - ask: setiap aksi mutasi menunggu persetujuan (sekali / semua di TC /  │
+│   tolak / hentikan run).                                               │
+│ - full: create/update/delete/ubah status nyata di staging.              │
+│ - full_external: full + kirim/broadcast HANYA ke                        │
+│   QA_TEST_RECIPIENT_ALLOWLIST.                                          │
+│ - ATURAN KERAS (tidak bisa disetujui): finansial (kecuali sandbox),     │
+│   host production, logout tanpa penanda; update/delete hanya data       │
+│   ber-TAG kecuali user memilih "termasuk data TANPA TAG".               │
+│ - Network guard: PUT/PATCH/DELETE/GraphQL mutation di luar aksi yang    │
+│   disetujui dibatalkan (tombol ikon, dropdown, keyboard, autosave).     │
+│ - Data baru WAJIB memakai dataTag ({{TAG}}); bersihkan di akhir run.    │
+├────────────────────────────────────────────────────────────────────────┤
+│ GATE 7: PLAN LOCK (wajib untuk mutasi tanpa tanya per aksi)            │
+│ - Plan (qa_plan.py init/validate) disetujui user lewat dialog           │
+│   (qa_plan_approve.mjs) -> sha256 + tanda tangan. qa_load_plan.         │
+│ - Setiap aksi wajib tcId + stepId; TC/langkah/aksi/target/mutasi harus  │
+│   sesuai plan, urutan maju. Selain itu PLAN_VIOLATION (diblokir).       │
+│ - Plan berubah = persetujuan batal. Pelanggaran -> run INVALID, verdict │
+│   ditahan sampai reviewer mengakui (acknowledge_violations).            │
 ├────────────────────────────────────────────────────────────────────────┤
 │ GATE 5: TRANSPARENT STATUS FLAGGING GATE                               │
 │ Standar: .agents/shared/standards/status-verdict-evidence.md           │
@@ -217,15 +224,10 @@ Sebelum dan selama menjalankan pengujian, Senior QA **WAJIB** mematuhi 6 gerbang
 Sebelum runner Playwright mengeksekusi langkah pengujian, Senior QA wajib menyelaraskan lingkungan browser:
 
 1. **Kasus 1: Browser Google Chrome SUDAH Dibuka (Port 9222 Aktif)**:
-   - Mesin memindai seluruh tab terbuka melalui endpoint CDP `http://localhost:9222/json`.
-   - Mengidentifikasi judul halaman dan URL dari tab aktif saat ini.
-   - **WAJIB BERTANYA KEPADA USER**:
-     > *"Browser Google Chrome aktif terdeteksi dengan tab saat ini: **[Judul Halaman]** (`[URL]`).*
-     > *Apakah tab ini yang ingin digunakan untuk pengujian?*
-     > *(A) Ya, gunakan tab aktif saat ini.*
-     > *(B) Buka tab baru dengan URL target pengujian.*
-     > *(C) Pilih dari daftar tab lain yang sedang terbuka."*
-   - Hanya gunakan tab yang telah disetujui eksplisit oleh user untuk mencegah pembajakan tab kerja lain.
+   - Tab yang sudah terbuka **tidak dipakai dan tidak ditutup** — bisa milik aplikasi lain atau run lain dengan akun lain. Tidak perlu bertanya tab mana yang dipakai.
+   - Runner CLI dan MCP selalu bekerja di **sesi terisolasi milik sendiri** (browser context baru: cookie/storage/cache terpisah, kosong saat dibuat). `--tab-index/--tab-url/--new-tab` (CLI) dan `selectedTabId` (MCP) diabaikan.
+   - **1 run = 1 role, 1 akun**: run membuka satu sesi terisolasi untuk akun role run itu dan login sekali (tidak ada login/logout berulang). Role lain = run terpisah. Bila di sesi baru form login tidak muncul (login otomatis), akun tidak bisa dipastikan → TC `BLOCKED`.
+   - Akhir run: semua sesi run ditutup (login tidak tersimpan di profil Chrome QA). Chrome QA ditutup bila diluncurkan runner/MCP atau tidak ada tab lain yang berisi halaman; tab aplikasi/run lain tidak disentuh.
 
 2. **Kasus 2: Browser Google Chrome BELUM Dibuka**:
    - **Langkah 1 (Resolusi Variabel URL)**:
@@ -271,20 +273,34 @@ Senior QA wajib menjalankan validasi 3 tingkat (*3-Tier Credential & Session Che
      > *(A) Logout dan login ulang menggunakan kredensial `[Role_Skenario]` dari `.env`.*
      > *(B) Tetap melanjutkan pengujian menggunakan akun `[Role_Aktif]` yang saat ini sedang aktif."*
 
-### Fase 2c: Mutation Policy Gate (Gate 4 — safe | full | full_external)
-Gate 4 tidak lagi "buka semua tanpa guard". Mode mutasi berlevel dan aturan kerasnya ditegakkan oleh server (`mcp-server-browser-qa/src/policy.js`), sehingga coverage create/update/delete bisa penuh tanpa membahayakan data nyata.
+### Fase 2c: Mutation Policy & Persetujuan (Gate 4)
+1. **Run selalu mulai safe.** Tanyakan user mode yang diinginkan:
+   > *"Mode mutasi untuk run ini? (A) **ask** — mutasi boleh, tetapi setiap aksi mutasi saya tanyakan dulu lewat dialog di komputer Anda; (B) **full dengan plan** — saya susun plan, Anda setujui sekali, lalu hanya langkah di plan yang dijalankan (Fase 2e); (C) **safe** — read-only."*
+2. **ask / full tanpa plan** → `qa_set_mutation_permission({mode, featureName})`. Server memunculkan **dialog persetujuan di komputer user**; jawaban di chat tidak dihitung. `APPROVAL_REJECTED` → tetap safe, sampaikan ke user. `approvalChannel.available=false` (mis. sesi tanpa layar) → persetujuan tidak mungkin, run safe.
+3. **Mode ask saat eksekusi**: `qa_execute_action` mutasi menunggu dialog. Hasil: dijalankan (`DONE`, `mutation.approved`), `PARTIAL TEST WITH REASON` (ditolak/timeout), atau `STOPPED_BY_USER` (hentikan run → sisa TC `BLOCKED`).
+4. **Penanda data uji (TAG)**: data yang dibuat WAJIB memuat `dataTag` (`{{TAG}}` pada value `fill`). Dengan plan: edit/hapus/ubah status hanya pada **record yang disebut plan** (`mutation.record`, mis. `"QAAUTO Data S1 {{TAG}}"`) — dicocokkan dari konteks baris (elemen di baris tabel) atau layar + nilai input (form edit). Tanpa plan: aturan lama (data ber-TAG dalam jendela `QA_TAG_CONTEXT_WINDOW`). Data tanpa TAG hanya bila plan mendeklarasikan `allowUntagged` + `data`.
+5. **Aturan keras**: finansial hanya bila **dicentang terpisah di dialog persetujuan plan** (atau `QA_FINANCIAL_SANDBOX=true`); kirim/broadcast hanya ke **penerima data uji di `.secrets`** (`QA_TEST_RECIPIENT_ALLOWLIST` + `QA_TEST_RECIPIENTS` + `QA_SAMPLE_CUSTOMER`, dicek dari teks layar **termasuk nilai input**) dan bila user mengizinkan kirim di dialog; logout hanya bila `mutationType:"session_end"`; host hanya staging, `QA_PROD_HOSTS_DENY` selalu ditolak; keluar staging → mode dipaksa safe.
+6. **Penandaan langkah**: `isMutation:true` / `mutationType` hanya menaikkan risiko. `mutationType:"navigation"` tanpa plan → network guard membatalkan request mutasi apa pun selama aksi (`navClaimViolation`).
+7. **Teardown**: `qa_get_mutation_ledger` di akhir; hapus data ber-TAG yang dibuat (langkah teardown di plan) lalu cantumkan ringkasan ledger di laporan.
+8. **Runner CLI** (`universal_executor.js`): `--mutation-mode=<safe|ask|full|full_external>`; selain safe, **setiap langkah mutasi** memunculkan dialog persetujuan (runner tidak punya kunci plan/TAG). Kirim/broadcast tidak dijalankan runner.
 
-1. **Tentukan mode**:
-   - Jika `.secrets/<ALIAS>.env` berisi `QA_MUTATION_MODE` → **jangan bertanya ulang**. Tampilkan `mutationPolicy` dari respons `qa_init_browser` sebagai banner (mode, dataTag, aturan aktif) lalu lanjut.
-   - Jika belum diset → tanyakan sekali:
-     > *"Mode mutasi untuk run ini? (A) **full** — create/update/delete nyata di staging (update/delete hanya pada data ber-TAG run); (B) **full_external** — full + kirim pesan/broadcast hanya ke penerima di `QA_TEST_RECIPIENT_ALLOWLIST`; (C) **safe** — read-only, langkah mutasi ditandai PARTIAL."*
-   - Panggil `qa_set_mutation_permission({ mode, featureName })`. Respons memuat **`dataTag`** (mis. `QAAUTO-2611201530`) dan lokasi `mutation_ledger.jsonl`.
-2. **Penanda data uji (TAG)**: setiap data yang dibuat WAJIB memuat `dataTag` — gunakan `{{TAG}}` pada `value` aksi `fill` (mis. `"Label {{TAG}}"`). Edit/hapus hanya diizinkan pada baris/dialog/detail yang memuat TAG (atau beberapa langkah setelah membuka data ber-TAG). Data seed tanpa TAG → buat dulu data ber-TAG di TC, atau set `QA_REQUIRE_DATA_TAG` (lihat `.env.example`).
-3. **Aturan keras (semua mode)**: finansial (bayar/top up/checkout/potong kuota) diblokir kecuali `QA_FINANCIAL_SANDBOX=true`; logout hanya bila `mutationType:"session_end"`/`isMutation`; domain hanya host staging dari `.secrets/<ALIAS>.env` (`QA_STAGING_HOSTS`, `*_BASE_URL_STAGING`) dan `QA_PROD_HOSTS_DENY` selalu ditolak; bila halaman berpindah ke luar staging, server memaksa mode `safe`.
-4. **Penandaan langkah**: kirim `isMutation:true` untuk langkah `[MUTATION]`, atau `mutationType` (`create|update|delete|state_change|external|financial|session_end`) bila kategori jelas. `mutationType:"navigation"` hanya boleh untuk tombol create yang sekadar membuka form (mis. "Tambah" → membuka modal). Sertakan `tcId` & `step` agar ledger & evidence tertaut.
-5. **Respons `PARTIAL TEST WITH REASON` dari server** → hentikan langkah itu, salin `reason` apa adanya ke laporan, lanjutkan assertion yang masih bisa.
-6. **Teardown**: di akhir run panggil `qa_get_mutation_ledger`. Bila ada data dibuat (`created`), jalankan TC cleanup yang menghapus data ber-TAG (masih dalam mode full) lalu cantumkan ringkasan ledger (dijalankan/diblokir per kategori + TAG) di laporan.
-7. **Runner `universal_executor.js`**: `--mutation-mode=<safe|full|full_external>` (default `QA_MUTATION_MODE`), `--allow-mutation` = `full` (legacy). Finansial selalu dilewati; kirim/broadcast hanya di `full_external`.
+### Fase 2e: Plan Eksekusi & Kunci Plan (Gate 7) — wajib untuk "full testing dengan persetujuan"
+**Plan sebagai kontrak (keputusan user 2026-12-01):** satu persetujuan di awal per run per app (Full / Dibatasi); setelah itu yang tertulis di plan jalan tanpa ditanya, yang tidak tertulis ditolak:
+- **Kunci nilai**: `fill/select/upload` wajib punya `value` di plan dan dikirim **persis** sama (bentuk mentah). Data di luar plan = `PLAN_VIOLATION`.
+- **Rujukan data** (diresolve guard, nilai rahasia tidak pernah tampil ke AI/log): `{{TAG}}`, `{{secret:KEY}}`, `{{secret:KEY#n.name}}`, `{{secret:KEY#n.phone}}`, `{{date:+35d}}` / `{{date:+35d|id-long}}` (mis. "Senin, 4 Januari 2027") / `{{date:+35d|months-ahead}}` (jumlah klik "bulan berikutnya": ulangi langkah yang sama sebanyak itu). Boleh di `value`, `target`, `selector`, `check.expected`. Data orang/penerima/nomor dari `.secrets` **tidak boleh literal** di plan (validator menolak).
+- **Kategori dari plan**: tombol yang teksnya terbaca mutasi tetapi tidak dideklarasikan → peringatan (`CATEGORY_MISMATCH`), dijalankan tanpa jendela mutasi (request mutasi dibatalkan network guard). Kategori keras (financial, session_end, external) tetap `PLAN_VIOLATION` bila tidak dideklarasikan. `"authority": false` = perilaku lama.
+- **Selector** boleh dikirim lewat parameter `selector` **atau** `target.selector`.
+- **Langkah** boleh `"optional": true` (dilewati bila elemen tidak ada) dan `"check": [{"assert": "<tipe>", "expected": "..."}]` (dijalankan sebagai `qa_assert_element` dengan `tcId`+`stepId` → tercatat `inPlan`). Tipe baru `toast_seen`: toast sejak aksi terakhir walau sudah hilang.
+- **Data terjadwal** (`mutation.lifecycle: "scheduled"` + `record`): teardown = **nonaktifkan** (data tetap ada) → `python3 scripts/qa_plan.py add-teardown <plan>` membuat kasus `TD-nn` dari flow registry `teardown.scheduled`. Data yang memang harus tetap aktif: `"keep": true`.
+- **Dialog browser**: `beforeunload`/alert diterima otomatis (keluar form tanpa macet), confirm/prompt ditolak; semua dicatat.
+
+1. `python3 scripts/qa_plan.py init work/<ALIAS>/<fitur>/02-testcases.md [--mode ask|full] [--granularity tc|plan|action]` → kerangka `plans/<fitur>.web.plan.json` (TC web saja; mutasi dari penanda `[MUTATION:x]`).
+2. **Knowledge selector dulu**: `python3 scripts/qa_selectors.py lookup --alias <ALIAS> --page <path>` lalu salin target ke plan; setelah plan terisi jalankan `hints --plan <plan>` (KNOWN/BARU + peringatan kategori mutasi). Hanya langkah BARU / non-verified yang perlu dicek. Lalu isi `action` & `target` sisanya dari `qa_snapshot` (role+name/testId/placeholder/text, `navigate` pakai `path`/`urlVar` — jangan simpan URL lengkap). Deklarasikan setiap mutasi di `mutation: {category, allowUntagged}`; tambahkan `teardown` & `charters` (`allowed_actions`).
+3. `python3 scripts/qa_plan.py validate <plan>` sampai VALID; tampilkan `summary` ke user.
+3a. **Readiness sebelum approve**: `python3 scripts/qa_readiness.py run <plan>` → `02-readiness.md` (key .secrets, kredensial, penerima, file upload, dependensi, MCP, teardown, target yang belum terbukti). Item "Kurang" → minta user lengkapi. Target non-verified → **probe**: di safe mode tanpa plan, buka modal/form di balik tombol "Buat…" dengan `qa_execute_action` `mutationType:"navigation"` (request mutasi dibatalkan), lalu `qa_probe_targets({page, targets:[{key:"<halaman>.<elemen>", target|selector}]})`; setelah itu `python3 scripts/qa_selectors.py harvest-probe --alias <ALIAS> --run <folder-run>` dan perbaiki plan untuk target `NOT_FOUND`/`AMBIGUOUS`.
+4. User menyetujui: `node scripts/qa_plan_approve.mjs <plan>` (dialog di komputernya): **Full testing** / **Dibatasi (hanya-baca)** / Tolak; bila Full dan plan memuat finansial → centang terpisah; bila memuat kirim/broadcast → izin kirim ke penerima data uji. Persetujuan berlaku 1 run, `QA_PLAN_APPROVAL_TTL_HOURS` (24 jam), **hanya untuk app (alias + host) itu**; beda app = persetujuan terpisah. Plan diubah = setujui ulang; dialog menampilkan perbedaannya.
+5. `qa_load_plan({planPath})` → `PLAN_LOCKED`, mode mengikuti pilihan user (Dibatasi = safe: langkah mutasi `PARTIAL TEST WITH REASON`). Setiap `qa_execute_action`/`qa_navigate` wajib `tcId` + `stepId`. `PLAN_VIOLATION` = berhenti, laporkan, jangan cari jalan lain. Granularitas: `plan` (mutasi yang dideklarasikan langsung jalan), `tc` (dialog sekali per TC), `action` (dialog per aksi).
+6. `qa_record_result` untuk setiap TC di plan (TC tanpa hasil = BLOCKED di laporan). `qa_plan_status` untuk memantau kepatuhan.
 
 ### Fase 2d: Validasi Database (OPSIONAL — opt-in)
 Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi yang spesifik. Default: langkah yang bergantung pada DB tetap `PARTIAL TEST WITH REASON (UI PASSED; DB belum divalidasi)`.
@@ -293,7 +309,26 @@ Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi y
 - Hasil DB yang lolos boleh menaikkan status PARTIAL (karena DB) menjadi PASSED; cantumkan query read-only yang dipakai di laporan.
 
 ### Fase 3: Eksekusi Universal & Heuristik Aksi Agnostik
-Jalankan pengujian menggunakan mesin agnostic `scripts/universal_executor.js`. Mesin akan menerjemahkan langkah bahasa alami secara dinamis dan sekuensial:
+**Jalur utama (akurat): MCP** — per TC: `qa_snapshot` → aksi sesuai langkah (target semantik) → `qa_assert_element` untuk **setiap** expected `[UI]` → `qa_record_result` (status standar; FAILED + `failure_category` dari bukti, `qa_get_page_signals` membantu membedakan product/environment). Expected yang tidak bisa diverifikasi (tidak ada teks/elemen teramati) → maksimal `PASSED (LOW CONFIDENCE)` atau `PARTIAL TEST WITH REASON`, jangan PASSED.
+
+**Runner CLI `scripts/universal_executor.js` (strict, untuk TC berpola sederhana)**: langkah yang tidak dikenali → `BLOCKED`; elemen/menu/opsi tidak ditemukan → `FAILED` + screenshot; teks dalam tanda kutip di Expected `[UI]` diverifikasi (termasuk "… tidak tampil"); expected tanpa teks teramati → `PARTIAL`; layer API/DB → `NOT IN SCOPE`; domain guard aktif; kredensial ambigu / >1 variabel URL → berhenti dan minta `--credential-<role>=` / `--url-var=`; tab yang ada tidak dipakai/ditutup; setiap akun berjalan di sesi terisolasi sendiri; setiap TC dimulai dari halaman awal yang dimuat ulang (`--no-reset-between-tc` untuk mematikan); akun role yang belum ada di profil → `BLOCKED`.
+
+**Sinkronisasi halaman & data (runner CLI)**: setelah navigasi menu, runner memverifikasi halaman tujuan benar-benar terbuka (path/judul `h1` berubah; satu kali retry). Bila tetap di halaman awal → `BLOCKED` (`nav_not_landed`) dan langkah berikutnya tidak dijalankan — kecuali elemen yang dirujuk langkah berikutnya sudah terlihat (sudah di halaman tujuan). Field spesifik (placeholder yang disebut di TC) tidak pernah diganti kotak cari lain. Setelah pilih opsi filter / ketik pencarian, runner menunggu isi tabel **berubah** lalu stabil (debounce + request + progress bar), menutup dropdown sebelum cek Expected, dan mencatat bila tabel tidak berubah (`[Catatan runner: …]`) supaya FAILED karena filter belum ter-apply tidak langsung dilaporkan sebagai defect. Opsi yang tidak ada → `MISSING OPTION` + daftar opsi yang tersedia (konfirmasi TC vs UI ke PRD/PO); opsi yang dipilih lewat kecocokan sebagian dicatat di notes.
+
+**Preflight & review (runner CLI)**:
+- `--lint` → cek TC tanpa browser (langkah tidak dikenali, mutasi, expected tak terverifikasi); setiap run juga menulis `preflight.json` dan mencetak ringkasannya di awal. Jalankan `--lint` dulu untuk TC hasil konversi Excel/manual, lalu rapikan sesuai `standards/testcase.md` §5.
+- Opsi dropdown diverifikasi **benar-benar terpilih** (checkbox/aria); bila klik teks tidak berefek, runner mengklik checkbox barisnya; tetap tidak terpilih → FAILED `option_not_selected`.
+- Expected kolom: `mengandung/memuat/keyword` = substring, selain itu nilai utuh. Expected loading / jumlah ter-update / "data lain tidak ditampilkan" dibuktikan dari observasi runner (indikator loading teramati, tabel berubah, baris terkait nilai filter terakhir).
+- "Tekan checkbox pada data pertama" = checkbox baris pertama tabel (bukan header pilih-semua). Label tombol tanpa kutip hanya dicocokkan **persis**.
+- FAILED membawa `suggested_category` + saran untuk reviewer (tidak mengubah verdict). Di akhir run runner mencetak perintah `npm run qa:review -- <run> --init`; review.json berisi `hint` saran runner.
+- Ringkasan laporan memuat Low Confidence & Blocked (Total = jumlah semua kolom).
+- **Isolasi sesi (default setiap run)**: sesi terisolasi per akun (lihat Kasus 1); target tidak bisa diakses → semua TC `BLOCKED` (environment) + laporan tetap dibuat; browser/sesi putus di tengah run → TC berjalan & sisanya `BLOCKED` (bukan FAILED). Setiap TC di `qa_record_result` mencatat akun (nama variabel, bukan nilai) yang menjalankannya. `--keep-browser` hanya untuk debug.
+- **1 run = 1 role (runner CLI & MCP)**: file TC dengan >1 role → runner berhenti sebelum browser dibuka dan meminta `--role=<role>`; TC multi-role ikut di run setiap role-nya, TC role lain = NOT IN SCOPE run itu. MCP: `qa_login_role` role/akun kedua → `ONE_ROLE_PER_RUN`; plan berisi satu `role`.
+- **Izin mutasi sekali di awal**: CLI `--mutation-mode=full` → satu dialog berisi daftar langkah mutasi per TC (disetujui = dijalankan tanpa ditanya lagi; ditolak = run safe). `--mutation-mode=ask` = per langkah. MCP: mode non-safe hanya dari plan yang disetujui (`qa_set_mutation_permission` tanpa plan → `PLAN_REQUIRED`); plan: `python3 scripts/qa_plan.py init <TC> --platform web --role <role> --mode full` → validate → `node scripts/qa_plan_approve.mjs` → `qa_load_plan`. Ubah/hapus data yang sudah ada hanya bila datanya tertulis di skenario (`mutation.allowUntagged` + `mutation.data`).
+- **Kriteria masuk & dependency**: TC `Status` bukan Ready / `Blocked by` Q-PM → BLOCKED; `Depends on` (TC dipecah per role) dijalankan hanya bila bagian sebelumnya PASSED di run lain — TAG-nya tersedia sebagai `{{TAG:<ID>}}`. Gabungan semua run: `python3 scripts/qa_feature_summary.py <fitur>`.
+- **BLOCKED vs FAILED**: `BLOCKED` = TC **tidak dijalankan/tidak selesai** (akun/data belum ada, target tak bisa diakses, login gagal, langkah tak dikenali, navigasi tak sampai, browser putus). `FAILED` = TC **dijalankan** dan hasil teramati tidak sesuai Expected.
+Pola tambahan: "User telah login …" (dipenuhi gate login), "Tekan Enter … / Tunggu … selesai" (tunggu jaringan & spinner), "Berada di halaman A > B", "Klik dropdown filter "X"" lalu "Pilih opsi "Y"" / "Cari dan pilih opsi … "Y"" (opsi dicocokkan persis dulu).
+Expected yang diverifikasi: teks dalam kutip (± "tidak tampil"), **per kolom tabel** (`kolom "C" … seluruh/hanya … "V"` = setiap baris; `Tidak ada … "V"` = tidak satu baris pun; kata utuh), `selain "V" tidak ditampilkan` (setiap baris memuat V), kalimat bersyarat `Jika tidak ada … ("pesan")` hanya dicek saat tabel kosong. Kalimat tanpa teks teramati (mis. "indikator loading muncul") → `PASSED (LOW CONFIDENCE)`. Pola yang dikenali:
 0. **Role Batching & Clean Session Reset (Anti-RBAC Contamination Gate)**:
    - Runner mengelompokkan skenario uji secara otomatis per Role (`Owner`, `CS`, `Admin`, dsb).
    - Login hanya dieksekusi **satu kali per batch role**, mencegah overhead login berulang-ulang di tiap baris.
@@ -341,7 +376,10 @@ screenshot setiap charter. Runner (`universal_executor.js`) **tidak** menjalanka
    Clear seluruh filter pencarian dan pastikan tabel me-reset daftar data default secara utuh dan konsisten.
 
 ### Fase 5: Penyusunan Laporan Word (DOCX)
-1. Ekspor seluruh ringkasan uji, metrik pass/fail, catatan defek, dan daftar bukti screenshot ke format JSON.
+0. **Audit run** (otomatis oleh guard): `actions.jsonl` & `mutation_ledger.jsonl` berantai hash (nilai disamarkan / rujukan `{{secret:..}}`), request mutasi + status + ID resource, `data_inventory.json` (data dibuat/diubah/dihapus/terkirim + status teardown), `approval.json`. `qa_mcp_report.py` memverifikasi rantai — log diubah = run INVALID — dan mencantumkan inventaris data serta teardown yang tertunda.
+0a. **Simpan knowledge selector** (setiap run plan, termasuk run BLOCKED): `python3 scripts/qa_selectors.py harvest --alias <ALIAS> --plan <plan> --run <folder-run>` → `render` → `validate` (harus VALID). Target yang DONE menjadi `verified`, yang FAILED/AMBIGUOUS menjadi `stale`. Pola UI/isu baru yang ditemukan saat run ditambahkan ke `ui_patterns`/`known_issues` registry.
+0. **Jalur MCP**: setelah `qa_close_browser`, jalankan `python3 scripts/qa_mcp_report.py <folder-run>` → `report_data.json` + DOCX di `reports/` (verdict modul tunggal; run dengan pelanggaran plan/guard = INVALID, verdict ditahan). Runner CLI membuat laporannya sendiri.
+1. (Manual) Ekspor seluruh ringkasan uji, metrik pass/fail, catatan defek, dan daftar bukti screenshot ke format JSON.
 2. Jalankan konverter laporan:
    ```bash
    python3 .agents/skills/browser-qa-execution/scripts/generate_docx_report.py <data.json> `work/<ALIAS>/<fitur>/reports/Report_<fitur>_<YYYYMMDD_HHMMSS>.docx`

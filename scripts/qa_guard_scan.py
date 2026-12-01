@@ -40,7 +40,10 @@ GENERIC = [
 ]
 EMAIL = re.compile(r'\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b')
 NON_SECRET_KEYS = {'QA_ACTIVE_PROFILE', 'QA_DATA_TAG_PREFIX', 'QA_DEFAULT_MOBILE_ROLE', 'QA_MUTATION_MODE', 'QA_REQUIRE_DATA_TAG',
-                   'QA_TAG_CONTEXT_WINDOW', 'QA_FINANCIAL_SANDBOX', 'QA_ALLOW_ANCHORED_COORDINATE_MUTATION', 'E2E_ENV', 'MOBILE_QUIET_NOTIFICATIONS'}
+                   'QA_TAG_CONTEXT_WINDOW', 'QA_FINANCIAL_SANDBOX', 'QA_ALLOW_ANCHORED_COORDINATE_MUTATION', 'E2E_ENV', 'MOBILE_QUIET_NOTIFICATIONS',
+                   # kunci kebijakan guard (nilai enum/angka, bukan rahasia) — mis. dialog/enforce/observe memicu temuan palsu
+                   'QA_APPROVAL_CHANNEL', 'QA_APPROVAL_TIMEOUT_SEC', 'QA_PLAN_APPROVAL_TTL_HOURS', 'QA_NETWORK_GUARD', 'QA_NETWORK_GUARD_POST',
+                   'QA_NETWORK_MUTATION_WINDOW_MS', 'QA_MUTATION_MAX', 'QA_RESOURCE_ID_KEYS', 'QA_ALLOW_MODE_WITHOUT_PLAN'}
 PLACEHOLDER = re.compile(r'(?i)^(x+|\*+|your[-_].*|example.*|changeme|placeholder|true|false|safe|full|full_external|off|staging|delete,update|\d{1,5}|https?://(staging\.)?example\.com.*)$')
 
 def read_env_values():
@@ -69,6 +72,28 @@ def read_denylist():
     if not os.path.isfile(p):
         return []
     return [l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')]
+
+def read_work_testdata():
+    """Nilai dalam kutip dari TC lokal (work/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
+    Dipakai sebagai PERINGATAN (tidak menolak commit) karena sebagian bisa berupa kata UI generik."""
+    vals = set()
+    wd = os.path.join(ROOT, 'work')
+    for base, _, files in os.walk(wd):
+        for fn in files:
+            if fn.endswith('.md') and 'testcase' in fn.lower():
+                try:
+                    txt = open(os.path.join(base, fn), encoding='utf-8', errors='ignore').read()
+                except OSError:
+                    continue
+                for m in re.finditer(r'["\u201c]([^"\u201c\u201d\n]{4,80})["\u201d]', txt):
+                    v = m.group(1).strip()
+                    if v and not v.startswith(('{{', 'http')):
+                        vals.add(v)
+    return vals
+
+def added_lines(path):
+    r = subprocess.run(['git', 'diff', '--cached', '-U0', '--', path], capture_output=True, text=True, cwd=ROOT).stdout
+    return [l[1:] for l in r.splitlines() if l.startswith('+') and not l.startswith('+++')]
 
 def mask(s):
     s = str(s)
@@ -126,6 +151,22 @@ def main(args):
                 dom = m.group(0).split('@', 1)[1].lower()
                 if dom not in ALLOWED_EMAIL_DOMAINS and not re.search(r'(^|\.)example\.(com|org|net|internal)$|\.example$|\.invalid$|\.test$', dom):
                     findings.append((rel, i, 'email', mask(m.group(0))))
+    # Peringatan: data uji dari TC lokal muncul di baris yang baru ditambahkan (tidak menolak commit)
+    if staged:
+        tdata = read_work_testdata()
+        warns = []
+        for f in files:
+            if re.match(r'^work/', f):
+                continue
+            for line in added_lines(f):
+                for v in tdata:
+                    if re.search(r'(?<![\w])' + re.escape(v) + r'(?![\w])', line):
+                        warns.append((f, mask(v)))
+        if warns:
+            print(f'[QA GUARD] PERINGATAN: {len(warns)} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
+            for f, v in sorted(set(warns))[:50]:
+                print(f'  {f}  {v}')
+            print('  Bila itu data uji/nama aplikasi, ganti dengan contoh generik sebelum push (tambahkan ke .secrets/denylist.txt agar diblokir).')
     if findings:
         print(f'[QA GUARD] DITOLAK: {len(findings)} temuan pada {len({x[0] for x in findings})} file.')
         for f, i, kind, val in findings[:200]:

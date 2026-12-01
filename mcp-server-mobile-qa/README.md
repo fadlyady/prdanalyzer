@@ -58,13 +58,16 @@ IDE di macOS tidak membaca `~/.zshrc`, jadi server mendeteksi sendiri `ANDROID_H
 
 ---
 
-## Mutation Policy v2 (Gate 4) — safe | full | full_external
+## Mutation Policy v3 (Gate 4) — safe | ask | full | full_external
 
-Satu modul bersama: `mcp-server-browser-qa/src/policy.js` (dipakai browser-qa-guard & mobile-qa-guard). Konfigurasi di `.env` (lihat `.env.example` bagian MUTATION POLICY).
+Satu modul bersama: `mcp-server-browser-qa/src/policy.js` + persetujuan manusia `approval.js` (dipakai browser-qa-guard, mobile-qa-guard, runner). Konfigurasi di `.env` (lihat `.env.example` bagian MUTATION POLICY).
+
+**Setiap run mulai `safe`.** Menaikkan mode lewat `qa_set_mutation_permission` memunculkan **dialog persetujuan di komputer user** (macOS `osascript`, Windows MessageBox, Linux `zenity`); AI tidak bisa menyetujui sendiri, dan tanpa dialog / timeout / batal = ditolak (`APPROVAL_REJECTED`). `QA_MUTATION_MAX` (legacy `QA_MUTATION_MODE`) hanya batas atas. Uji saluran dialog di Mac: `npm run qa:approval-test`.
 
 | Mode | Yang dijalankan nyata |
 |---|---|
 | `safe` | Tidak ada mutasi — langkah mutasi → `PARTIAL TEST WITH REASON` |
+| `ask` | Mutasi boleh, tetapi setiap aksi mutasi menunggu persetujuan user (setujui sekali / semua mutasi TC ini / termasuk data tanpa TAG / tolak / hentikan run) |
 | `full` | create / update / delete / ubah status di staging |
 | `full_external` | `full` + kirim / balas / broadcast, hanya bila penerima di layar cocok `QA_TEST_RECIPIENT_ALLOWLIST` |
 
@@ -74,10 +77,16 @@ Aturan keras di semua mode:
 - **Logout** hanya bila `isMutation:true` / `mutationType:"session_end"`.
 - **Browser**: domain hanya host dari `QA_STAGING_HOSTS` / `*_BASE_URL_STAGING` (target tidak lagi auto-allow); `QA_PROD_HOSTS_DENY` selalu ditolak; halaman berpindah ke luar staging → mode dipaksa `safe`. Klasifikasi memakai selector + teks elemen (bukan nilai `fill`); link `<a href>` = navigasi.
 - **Mobile**: koordinat mentah (`xy`) tidak pernah untuk mutasi; koordinat ber-anchor `{relativeTo:{id|label}, side, offset?}` boleh di mode full dengan screenshot `_anchored_before/after.png` otomatis.
-- Mode di-reset ke default `.env` (atau `safe`) saat `qa_close_browser` / `qa_close_app`; ganti role (`qa_reset_session`) mempertahankan mode & TAG.
+- Mode di-reset ke `safe` saat `qa_close_browser` / `qa_close_app`; ganti role (`qa_reset_session`) mempertahankan mode & TAG.
 
 Audit & teardown: setiap mutasi dijalankan/diblokir dicatat di `mutation_ledger.jsonl` folder run; `qa_get_mutation_ledger` memberi ringkasan + daftar data yang dibuat. Plan runner mobile menjalankan `plan.teardown[]` di akhir (lewati dengan `--skip-teardown`).
 
 Validasi DB setelah mutasi **opsional** (opt-in lewat skill `database-qa-validation`, butuh detail tabel/kondisi dari user) — tidak dipanggil otomatis.
 
 Self-test tanpa device/Chrome: `npm run selftest`.
+
+## Kesepakatan eksekusi (Nov 2026)
+- Eksekusi lewat plan qa-plan/v1 (android) yang disetujui user: `qa_load_plan`; aksi/mutasi/aksi device di luar plan = `PLAN_VIOLATION`.
+- Mode mutasi berasal dari plan (izin sekali di awal); tanpa plan `qa_set_mutation_permission` non-safe → `PLAN_REQUIRED`.
+- 1 run = 1 role: `qa_init_app` membersihkan data app sekali di awal run (`resetAppData`, default true); login role lain / `qa_reset_session` setelah login → `ONE_ROLE_PER_RUN`.
+- Tanpa plan, tap elemen tanpa label & ID diblokir.

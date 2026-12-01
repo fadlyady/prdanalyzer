@@ -15,6 +15,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TOOLS } from './tools.js';
 import { MutationGuard, BuildGuard, CredentialVault } from './guards.js';
+import { ApprovalBroker, describeAction } from '../../mcp-server-browser-qa/src/approval.js';
+import { loadApprovedPlan, PlanLock } from '../../mcp-server-browser-qa/src/plan-lock.js';
+import { ChainLog } from '../../mcp-server-browser-qa/src/audit.js';
 import { Device, listDevices, apkInfo, ensureAppium, appiumUp, sleep } from './device.js';
 import { MobileSession } from './session.js';
 import { screenType } from './ui-tree.js';
@@ -30,7 +33,17 @@ const DIRS = {
 const QA = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'qa-env.cjs'));
 const vault = new CredentialVault(ROOT);
 const mutationGuard = new MutationGuard(vault.readRawEnv());
-const S = { device: null, session: null, appium: null, run: null, app: null };
+const broker = new ApprovalBroker(vault.readRawEnv());
+const approvedScopes = new Set(); // TC yang mutasinya sudah disetujui user (pilihan "semua mutasi TC ini")
+const S = { device: null, session: null, appium: null, run: null, app: null, loggedRole: null };
+// Kunci plan (kesepakatan tertulis): setelah qa_load_plan, setiap aksi wajib tcId+stepId dari plan yang disetujui user.
+let planLock = null;
+const PLAN_FREE_DEVICE = ['restore', 'idle_wait', 'activate_app']; // pemulihan/stabilitas, bukan aksi uji
+function planViolation(pc, extra = {}) {
+  mutationGuard.record({ status: 'PLAN_VIOLATION', category: 'plan', tcId: pc.tcId, step: pc.stepId, reason: pc.reason });
+  logAction({ tool: 'plan_violation', ...pc, ...extra });
+  return out({ status: 'PLAN_VIOLATION', reason: pc.reason, tcId: pc.tcId, stepId: pc.stepId, ...extra });
+}
 
 const cfg = () => {
   const env = vault.readRawEnv();
@@ -49,7 +62,14 @@ const rel = p => path.relative(ROOT, p);
 const out = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
 const fail = (msg, extra = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ status: 'ERROR', error: msg, ...extra }, null, 2) }], isError: true });
 const need = () => { if (!S.session) throw new Error('Sesi belum aktif. Jalankan qa_init_app terlebih dahulu.'); return S.session; };
-const logAction = (o) => { if (S.run) fs.appendFileSync(path.join(S.run.dir, 'actions.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); };
+// actions.jsonl berantai hash (audit, sama dengan browser — mcp-server-browser-qa/src/audit.js)
+const actionChain = new ChainLog(null);
+const logAction = (o) => {
+  if (!S.run) return;
+  const f = path.join(S.run.dir, 'actions.jsonl');
+  if (actionChain.file !== f) actionChain.setFile(f);
+  actionChain.append({ t: new Date().toISOString(), ...o });
+};
 const apks = () => (fs.existsSync(DIRS.apk) ? fs.readdirSync(DIRS.apk).filter(f => f.endsWith('.apk')) : []);
 
 const H = {};
@@ -109,6 +129,11 @@ H.qa_init_app = async (a) => {
   if (!/stag|staging|dev|qa/i.test(app.versionName || '')) notes.push(`PERINGATAN: versionName "${app.versionName}" tanpa penanda staging.`);
   const base = pkg.replace(/\.(stag|staging|dev|qa)$/, ''); const others = dev.packages(base).filter(p => p !== pkg);
   if (others.length) notes.push(`Varian lain terpasang di device: ${others.join(', ')} — Build Guard memastikan hanya ${pkg} yang diuji.`);
+  // Awal run: data app dibersihkan SEKALI (seperti baru install) -> login pasti dengan akun role run ini, tanpa sisa sesi run sebelumnya.
+  if (a.resetAppData !== false) {
+    try { dev.shell('am', 'force-stop', pkg); } catch { /* ok */ }
+    const cl = dev.clear(pkg); notes.push(`Data app dibersihkan di awal run (seperti baru install; APK & data server tidak berubah): ${String(cl || 'ok').trim().slice(0, 40)}`);
+  } else notes.push('PERINGATAN: data app TIDAK dibersihkan (resetAppData=false) — sesi login bisa milik akun run sebelumnya.');
   const granted = dev.grantRuntime(pkg); if (granted.length) notes.push(`Izin runtime di-grant: ${granted.join(', ')}`);
   if (cfg().env.MOBILE_QUIET_NOTIFICATIONS !== 'false') notes.push(`Notifikasi selama sesi: ${dev.quietNotifications().join(', ')} (di-restore saat qa_close_app)`);
 
@@ -134,7 +159,7 @@ H.qa_init_app = async (a) => {
   QA.registerRun(ROOT, loc, { run_id: path.basename(dir), path: dir, executor: 'mobile-qa-guard', started_at: new Date().toISOString(), status: 'started' });
   Object.assign(S, { device: dev, session: sess, run: { dir, feature, ts }, app });
   mutationGuard.reload(vault.readRawEnv()); mutationGuard.setLedgerFile(path.join(dir, 'mutation_ledger.jsonl'));
-  if (mutationGuard.mode === 'safe' && mutationGuard.defaultMode) mutationGuard.setMode(mutationGuard.defaultMode, { actor: '.env QA_MUTATION_MODE' });
+  // Mode awal selalu safe; menaikkan mode hanya lewat qa_set_mutation_permission + persetujuan user (dialog).
   const meta = { device: info, app, apk: apk && { file: apk.file, versionCode: apk.versionCode }, appiumStartedByMcp: ap.started, runDir: rel(dir), startedAt: new Date().toISOString() };
   fs.writeFileSync(path.join(dir, 'run_meta.json'), JSON.stringify(meta, null, 2));
   logAction({ tool: 'init', ...meta });
@@ -144,9 +169,25 @@ H.qa_init_app = async (a) => {
 
 H.qa_list_available_roles = async () => out({ roles: vault.listAvailableRoles() });
 H.qa_set_mutation_permission = async ({ allow, mode, dataTag } = {}) => {
-  mutationGuard.reload(vault.readRawEnv());
-  if (!mode && typeof allow !== 'boolean') return out({ status: 'CURRENT_POLICY', ...mutationGuard.summary() });
-  const r = mutationGuard.setPermission(mode ? mode !== 'safe' : allow, { mode, tag: dataTag });
+  const env = vault.readRawEnv(); mutationGuard.reload(env); broker.reload(env);
+  if (!mode && typeof allow !== 'boolean') return out({ status: 'CURRENT_POLICY', ...mutationGuard.summary(), approvalChannel: broker.status() });
+  const target = mode || (allow ? 'full' : 'safe');
+  if (planLock && target !== 'safe') return out({ status: 'PLAN_LOCKED', reason: `Plan terkunci: mode mengikuti plan (${planLock.mode}).`, ...mutationGuard.summary() });
+  if (target !== 'safe' && env.QA_ALLOW_MODE_WITHOUT_PLAN !== 'true') {
+    return out({ status: 'PLAN_REQUIRED', requestedMode: target, reason: 'Izin mutasi diberikan sekali di awal lewat persetujuan plan (daftar mutasi per TC). Buat plan: python3 scripts/qa_plan.py init <02-testcases.md> --platform android --role <role> --mode full, setujui (node scripts/qa_plan_approve.mjs), lalu qa_load_plan.', ...mutationGuard.summary() });
+  }
+  if (mutationGuard.needsApprovalFor(target)) {
+    // Menaikkan risiko: wajib persetujuan manusia (dialog di komputer user). AI tidak bisa menyetujui sendiri.
+    const dec = await broker.request({ kind: 'mode', title: 'Persetujuan mode mutasi (mobile)', options: ['approve', 'reject'],
+      lines: [`Agent meminta menaikkan mode mutasi: ${mutationGuard.mode} -> ${target}.`, `Batas atas .env: ${mutationGuard.maxMode}.`,
+        target === 'ask' ? 'ask: setiap aksi mutasi akan ditanyakan lagi sebelum dijalankan.' : `${target}: create/update/delete/ubah status dijalankan nyata di staging (update/delete hanya data ber-TAG; finansial tetap diblokir).`,
+        `Run: ${S.run ? S.run.feature : '-'}`] });
+    mutationGuard.record({ status: dec.approved ? 'APPROVED' : 'REJECTED', category: 'policy', target, channel: dec.channel, reason: dec.reason });
+    if (!dec.approved) return out({ status: 'APPROVAL_REJECTED', requestedMode: target, reason: dec.reason || 'Ditolak user.', channel: dec.channel, ...mutationGuard.summary() });
+  }
+  let r;
+  try { r = mutationGuard.setPermission(target !== 'safe', { mode: target, tag: dataTag, actor: 'user (dialog)' }); }
+  catch (e) { return fail(e.message, mutationGuard.summary()); }
   logAction({ tool: 'mutation_permission', mode: r.mode, dataTag: r.dataTag });
   mutationGuard.record({ status: 'POLICY', category: 'policy', target: r.mode });
   return out({ status: 'POLICY_UPDATED', ...r, ledgerFile: mutationGuard.ledgerFile ? rel(mutationGuard.ledgerFile) : null });
@@ -157,9 +198,19 @@ H.qa_login_role = async ({ role, suffix, att }) => {
   const s = need();
   const cred = vault.getCredentialsForRole(role, suffix);
   if (!cred) return fail(`Kredensial untuk role ${role}${suffix ? '_' + suffix : ''} tidak ada di .env.`, { available: vault.listAvailableRoles() });
+  if (planLock && planLock.role && String(role).toLowerCase() !== planLock.role) return planViolation({ tcId: null, stepId: null, reason: `Plan ini untuk role ${planLock.role}; login role ${role} di luar plan (1 run = 1 role).` });
+  if (S.loggedRole && (S.loggedRole.role !== String(role).toLowerCase() || S.loggedRole.key !== cred.key)) {
+    return out({ status: 'ONE_ROLE_PER_RUN', reason: `Run ini sudah login sebagai ${S.loggedRole.role} (${S.loggedRole.key}). 1 run = 1 role: tutup run (qa_close_app) lalu mulai run baru untuk role ${role}.` });
+  }
+  if (S.loggedRole) return out({ status: 'PASSED', reused: true, role, credentialKey: cred.key, note: 'Sudah login dengan akun ini di run ini.' });
   const r = await s.login({ username: cred.username, password: cred.password, att });
   const masked = cred.username.length > 4 ? `${cred.username.slice(0, 2)}***${cred.username.slice(-2)}` : '****';
   logAction({ tool: 'login', role, key: cred.key, status: r.status });
+  if (r.status === 'PASSED') S.loggedRole = { role: String(role).toLowerCase(), key: cred.key };
+  if (r.status === 'ALREADY_LOGGED_IN_OR_UNKNOWN') {
+    return out({ role, credentialKey: cred.key, user: masked, ...r, blocked: true,
+      reason: 'Form login tidak muncul padahal data app sudah dibersihkan di awal run — akun yang aktif tidak bisa dipastikan. TC run ini BLOCKED; periksa layar (qa_inspect_screen).' });
+  }
   return out({ role, credentialKey: cred.key, user: masked, ...r });
 };
 
@@ -172,11 +223,18 @@ async function snapPartial(tcId, step) {
 }
 
 H.qa_execute_action = async (a) => {
-  const s = need(); const { action, target = {}, direction = 'up', percent = 0.7, isMutation = false, mutationType, tcId, step, settleMs } = a;
+  const s = need(); const { action, target = {}, direction = 'up', percent = 0.7, tcId, settleMs } = a;
+  const step = a.stepId || a.step;
+  // Dengan plan: deklarasi mutasi diambil dari plan (bukan dari argumen AI).
+  let isMutation = Boolean(a.isMutation); let mutationType = a.mutationType;
   const value = typeof a.value === 'string' ? a.value.replace(/\{\{TAG\}\}/g, mutationGuard.tag || '') : a.value;
   await s.refresh();
   if (action !== 'wait') s.markAction();
   if (['back', 'hide_keyboard', 'wait', 'press_key'].includes(action) || (['scroll', 'swipe'].includes(action) && !Object.keys(target).length)) {
+    if (planLock && action !== 'wait') {
+      const pc = planLock.check({ tcId, stepId: step, action, el: {} });
+      if (!pc.ok) return planViolation(pc);
+    }
     if (action === 'back') await s.driver.back();
     if (action === 'press_key') { const code = { ENTER: 66, SEARCH: 84, BACK: 4, TAB: 61 }[String(value || 'ENTER').toUpperCase()]; if (!code) return fail(`press_key "${value}" tidak didukung (ENTER|SEARCH|BACK|TAB).`); await s.driver.pressKeyCode(code); }
     if (action === 'hide_keyboard') { try { await s.driver.hideKeyboard(); } catch { /* none */ } }
@@ -184,6 +242,7 @@ H.qa_execute_action = async (a) => {
     if (action === 'scroll' || action === 'swipe') await s.swipe(direction, percent);
     await s.settle(settleMs ?? 6000); const g = await s.foregroundGuard(action);
     logAction({ tool: 'action', action, tcId, step });
+    if (planLock && action !== 'wait') planLock.mark(tcId, step, 'executed');
     return out({ status: 'DONE', action, guard: g.picker ? undefined : g.note, foreground: g.picker || s.pkg, seenToasts: s.seenToasts(), screen: s.summary(25) });
   }
   const r = await s.resolve(target, { scrollTries: action === 'type' || target.scroll === false ? 0 : 3 });
@@ -192,8 +251,37 @@ H.qa_execute_action = async (a) => {
   const tier = r.el.textOnly ? 'text-node' : r.tier;
   const contextText = [label, ...(el.allLabels || [])].join(' | ');
   const screenText = s.nodes.map(n => n.label).filter(Boolean).join(' | ');
-  const guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText });
+  let guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText });
+  let declaredMut = null;
+  if (planLock) {
+    const detected = guard.category && guard.category !== 'navigation' && (guard.blocked || guard.destructive || guard.approvalRequired) ? guard.category : null;
+    const pc = planLock.check({ tcId, stepId: step, action, el: { id, label }, detectedCategory: detected });
+    if (!pc.ok) { planLock.mark(tcId, step, 'blocked'); return planViolation(pc, { element: { label: label.slice(0, 80), id } }); }
+    declaredMut = pc.declared;
+    if (declaredMut) { isMutation = true; mutationType = declaredMut.category; guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText }); }
+    // Mode plan bukan ask: mutasi yang DIDEKLARASIKAN sudah disetujui user di awal (persetujuan plan) -> tidak ditanya lagi.
+    if (declaredMut && planLock.mode !== 'ask' && guard.approvalRequired !== false) {
+      guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText,
+        approval: { granted: true, allowUntagged: Boolean(declaredMut.allowUntagged), channel: 'plan-approval' } });
+    }
+  } else if (['tap', 'long_press', 'double_tap'].includes(action) && !label.trim() && !id && !guard.category && r.tier !== 'anchored') {
+    // Tanpa plan: elemen tanpa label & tanpa ID = maksud tidak diketahui (ikon hapus/kirim?) -> tidak dijalankan.
+    mutationGuard.record({ status: 'BLOCKED', category: 'unknown', action, target: JSON.stringify(target).slice(0, 120), tcId, step, reason: 'elemen tanpa label/ID tanpa plan' });
+    return out({ status: 'PARTIAL TEST WITH REASON', category: 'unknown', reason: 'Elemen tanpa label & ID: maksud aksi tidak bisa dipastikan. Deklarasikan langkah ini di plan yang disetujui (qa_load_plan) atau pakai target ber-ID/label.', element: { bounds: el.node.bounds } });
+  }
+  if (guard.approvalRequired) {
+    const scoped = tcId && approvedScopes.has(tcId) && !guard.untagged;
+    const dec = scoped ? { approved: true, decision: 'approve_scope', channel: 'scope-tc', allowUntagged: false }
+      : await broker.request({ kind: 'action', title: `Persetujuan mutasi — ${tcId || 'tanpa TC'}`,
+        options: guard.untagged ? ['approve_untagged', 'reject', 'stop'] : ['approve', 'approve_scope', 'reject', 'stop'],
+        lines: describeAction({ tcId, step, action, category: guard.category, elementText: label || id, contextText, url: '', tag: mutationGuard.tag, untagged: guard.untagged, value }) });
+    mutationGuard.record({ status: dec.approved ? 'APPROVED' : 'REJECTED', category: guard.category, target: label.slice(0, 80) || id, tcId, step, decision: dec.decision, channel: dec.channel, reason: dec.reason });
+    if (dec.decision === 'approve_scope' && tcId && !scoped) approvedScopes.add(tcId);
+    if (dec.approved) guard = mutationGuard.evaluate({ action, label, id, tier, isMutation, mutationType, contextText, screenText, approval: { granted: true, allowUntagged: dec.allowUntagged, channel: dec.channel } });
+    else guard = { ...guard, status: dec.decision === 'stop' ? 'STOPPED_BY_USER' : 'PARTIAL TEST WITH REASON', reason: dec.decision === 'stop' ? 'User menghentikan run di dialog persetujuan.' : `Mutasi tidak disetujui user (${dec.reason || dec.decision}).` };
+  }
   if (guard.blocked) {
+    if (planLock) planLock.mark(tcId, step, 'blocked');
     const ev = await snapPartial(tcId, step);
     logAction({ tool: 'action', action, label, id, tcId, step, status: guard.status, reason: guard.reason });
     mutationGuard.record({ status: 'BLOCKED', category: guard.category, keyword: guard.keyword, action, target: label.slice(0, 80) || id || target, tier, tcId, step, screen: s.summary(1).title, reason: guard.reason, evidence: ev });
@@ -219,6 +307,7 @@ H.qa_execute_action = async (a) => {
   if (guard.destructive) mutationGuard.record({ status: 'EXECUTED', category: guard.category, keyword: guard.keyword, action, target: label.slice(0, 80) || id || JSON.stringify(target).slice(0, 120), tier, anchor: r.anchor, tcId, step, recipient: guard.recipient, tagEvidence: guard.tagEvidence, evidence: before ? [rel(before), rel(after)] : undefined });
   const res = { status: 'DONE', action, tier, anchor: r.anchor, mutationCategory: guard.destructive ? guard.category : undefined, anchoredEvidence: before ? [rel(before), rel(after)] : undefined, confidence: s.confidence(tier), element: { label: label.slice(0, 120), id: id || undefined, bounds: el.node.bounds }, scrolledToFind: r.scrolled || undefined, mutation: guard.destructive || undefined, guard: g.picker ? undefined : g.note, foreground: g.picker || s.pkg, seenToasts: s.seenToasts(), screen: s.summary(25) };
   logAction({ tool: 'action', action, tcId, step, tier, label: label.slice(0, 80), id, mutation: guard.destructive, status: 'DONE' });
+  if (planLock) planLock.mark(tcId, step, 'executed');
   return out(res);
 };
 
@@ -278,7 +367,12 @@ H.qa_screen_recording = async ({ action, tcId = 'run' }) => {
   fs.writeFileSync(f, Buffer.from(b64, 'base64')); s.recording = null; return out({ status: 'SAVED', video: rel(f) });
 };
 
-H.qa_device_control = async ({ action, value }) => {
+H.qa_device_control = async ({ action, value, tcId, stepId }) => {
+  if (planLock && !PLAN_FREE_DEVICE.includes(action)) {
+    const pc = planLock.check({ tcId, stepId, action: `device:${action}` });
+    if (!pc.ok) return planViolation(pc);
+    planLock.mark(tcId, stepId, 'executed');
+  }
   const s = need(); const d = S.device; let note = '';
   switch (action) {
     case 'rotate_landscape': await s.driver.setOrientation('LANDSCAPE'); note = 'LANDSCAPE'; break;
@@ -323,10 +417,32 @@ H.qa_device_control = async ({ action, value }) => {
   return out({ status: 'DONE', action, note, orientation: orient, guard: g.note, screen: s.summary(20) });
 };
 
+H.qa_load_plan = async ({ planPath }) => {
+  const env = vault.readRawEnv(); mutationGuard.reload(env);
+  const r = loadApprovedPlan(ROOT, planPath, env);
+  if (!r.ok) return out({ status: 'PLAN_REJECTED', reason: r.reason });
+  if ((r.plan.platform || 'web') !== 'android') return out({ status: 'PLAN_REJECTED', reason: `Plan untuk platform ${r.plan.platform || 'web'}, bukan android.` });
+  if (S.loggedRole && S.loggedRole.role !== String(r.plan.role).toLowerCase()) return out({ status: 'PLAN_REJECTED', reason: `Run ini sudah login sebagai ${S.loggedRole.role}; plan untuk role ${r.plan.role}. 1 run = 1 role.` });
+  // Pilihan user di dialog persetujuan (2026-12-01): Dibatasi = hanya-baca; kirim ke pihak luar & finansial = centang terpisah.
+  let effMode = r.approval.restricted ? 'safe' : r.plan.mode;
+  if (effMode === 'full_external' && r.approval.allow_external === false) effMode = 'full';
+  try { mutationGuard.setMode(effMode, { actor: `plan-approval:${r.approval.approved_by}` }); } catch (e) { return out({ status: 'PLAN_REJECTED', reason: e.message }); }
+  mutationGuard.setFinancialApproval(!r.approval.restricted && r.approval.allow_financial === true);
+  planLock = new PlanLock(r);
+  mutationGuard.record({ status: 'PLAN_LOADED', category: 'plan', target: path.basename(r.file), reason: `sha ${r.sha.slice(0, 12)} disetujui ${r.approval.approved_by} via ${r.approval.channel}` });
+  if (S.run) fs.writeFileSync(path.join(S.run.dir, 'plan_snapshot.json'), JSON.stringify({ file: rel(r.file), sha256: r.sha, approval: { by: r.approval.approved_by, at: r.approval.approved_at, channel: r.approval.channel }, plan: r.plan }, null, 2));
+  logAction({ tool: 'load_plan', plan: rel(r.file), sha: r.sha, role: r.plan.role, mode: effMode, restricted: Boolean(r.approval.restricted), alias: r.approval.alias || null });
+  return out({ status: 'PLAN_LOCKED', plan: rel(r.file), sha256: r.sha, role: r.plan.role, mode: effMode, restricted: Boolean(r.approval.restricted), approvedBy: r.approval.approved_by, approvedAt: r.approval.approved_at,
+    testcases: [...planLock.cases.values()].filter(c => c.kind === 'tc').map(c => c.id), mutationPolicy: mutationGuard.summary(),
+    notice: 'Setiap qa_execute_action / qa_device_control wajib tcId + stepId dari plan. Aksi atau mutasi di luar plan = PLAN_VIOLATION.' });
+};
+H.qa_plan_status = async () => out(planLock ? { status: 'PLAN_LOCKED', ...planLock.conformance() } : { status: 'NO_PLAN', notice: 'Tanpa plan: mode hanya safe; tap pada elemen tanpa label/ID diblokir.' });
+
 H.qa_navigate_home = async () => { const s = need(); const r = await s.goHome(); return out({ ...r, screen: s.summary(20) }); };
 
 H.qa_reset_session = async () => {
-  const s = need(); try { await s.driver.terminateApp(s.pkg); } catch { /* ok */ }
+  const s = need();
+  if (S.loggedRole) return out({ status: 'ONE_ROLE_PER_RUN', reason: `Run ini sudah login sebagai ${S.loggedRole.role}. 1 run = 1 role: tutup run (qa_close_app) lalu mulai run baru (data app dibersihkan otomatis di awal run).` }); try { await s.driver.terminateApp(s.pkg); } catch { /* ok */ }
   const r = S.device.clear(s.pkg); const granted = S.device.grantRuntime(s.pkg);
   await s.driver.activateApp(s.pkg); await s.settle(20000); await s.foregroundGuard('reset'); s.homeAnchor = []; s.homeIdPrefix = [];
   mutationGuard.tagContextUntil = -1; mutationGuard.tagContextFrom = null; // ganti role: mode & TAG tetap, memori konteks TAG dibersihkan
@@ -335,7 +451,8 @@ H.qa_reset_session = async () => {
 };
 
 H.qa_push_support_file = async ({ fileName }) => {
-  need(); const src = path.join(DIRS.support, path.basename(fileName));
+  need();
+  if (planLock && !(planLock.plan.supportFiles || []).includes(path.basename(fileName))) return planViolation({ tcId: null, stepId: null, reason: `File ${path.basename(fileName)} tidak terdaftar di supportFiles plan.` }); const src = path.join(DIRS.support, path.basename(fileName));
   if (!fs.existsSync(src)) return fail(`File ${fileName} tidak ada di mobile-execution/automate-support/.`, { available: fs.existsSync(DIRS.support) ? fs.readdirSync(DIRS.support).filter(f => !f.startsWith('.')) : [] });
   const dst = `/sdcard/Download/${path.basename(fileName)}`; S.device.push(src, dst);
   try { S.device.shell('am', 'broadcast', '-a', 'android.intent.action.MEDIA_SCANNER_SCAN_FILE', '-d', `file://${dst}`); } catch { /* ok */ }
@@ -353,11 +470,13 @@ H.qa_close_app = async ({ keepAppRunning = false } = {}) => {
     if (S.run) { fs.writeFileSync(path.join(S.run.dir, 'guard_events.json'), JSON.stringify(s.guardEvents, null, 2)); res.runDir = rel(S.run.dir); res.guardEvents = s.guardEvents.length; }
     const led = mutationGuard.ledgerSummary(); res.mutationLedger = { ...led, ledgerFile: led.ledgerFile ? rel(led.ledgerFile) : null };
     if (S.run) fs.writeFileSync(path.join(S.run.dir, 'mutation_summary.json'), JSON.stringify(res.mutationLedger, null, 2));
+    if (S.run && planLock) { const conf = planLock.conformance(); fs.writeFileSync(path.join(S.run.dir, 'plan_conformance.json'), JSON.stringify(conf, null, 2)); res.planConformance = { valid: conf.valid, violations: conf.violationCount }; }
     try { await s.driver.deleteSession(); } catch { /* ok */ }
   }
   if (S.appium) { S.appium.kill(); res.appiumStopped = true; }
   mutationGuard.reload(vault.readRawEnv()); mutationGuard.resetToDefault(); mutationGuard.ledger = []; mutationGuard.setLedgerFile(null);
-  Object.assign(S, { device: null, session: null, appium: null, run: null, app: null });
+  Object.assign(S, { device: null, session: null, appium: null, run: null, app: null, loggedRole: null });
+  planLock = null; approvedScopes.clear();
   return out(res);
 };
 

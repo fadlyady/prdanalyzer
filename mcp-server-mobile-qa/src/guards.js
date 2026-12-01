@@ -15,7 +15,7 @@ const NAV_ID = /(^|_)(menu|tab|nav|drawer_menu|bottom_nav|back)(_|$)/;
 export class MutationGuard extends MutationPolicy {
   /** Legacy boolean: true -> mode default .env (bila bukan safe) atau full; false -> safe. */
   setPermission(allow, opts = {}) {
-    const mode = opts.mode || (allow ? (this.defaultMode && this.defaultMode !== 'safe' ? this.defaultMode : 'full') : 'safe');
+    const mode = opts.mode || (allow ? 'full' : 'safe');
     return this.setMode(mode, { actor: opts.actor || 'user', tag: opts.tag });
   }
   /**
@@ -23,11 +23,12 @@ export class MutationGuard extends MutationPolicy {
    * Label panjang (> 40 karakter) = data list (nama pelanggan/pesan) -> hanya resource-id yang diklasifikasi,
    * tetapi tetap dipakai sebagai konteks TAG.
    */
-  evaluate({ action, label = '', id = '', tier = '', isMutation = false, mutationType = null, contextText, screenText = '' } = {}) {
+  evaluate({ action, label = '', id = '', tier = '', isMutation = false, mutationType = null, contextText, screenText = '', approval = null, allowNavigationOverride = false } = {}) {
     if (!['tap', 'long_press', 'double_tap', 'submit'].includes(action)) return { blocked: false, destructive: false };
     return super.evaluate({
       text: `${label.length <= 40 ? label : ''} ${id}`, isMutation, mutationType, tier,
       contextText: contextText ?? label, screenText, isNavigation: NAV_ID.test(id.replace(/^.*:id\//, '')),
+      approval, allowNavigationOverride,
     });
   }
 }

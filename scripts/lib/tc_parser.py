@@ -13,7 +13,43 @@ KEYMAP = [
     (r'^test data|^data uji', 'test_data'), (r'^capture', 'capture'), (r'^db ?check', 'db_check'),
     (r'^tags', 'tags'), (r'^user story', 'user_story'), (r'^(deskripsi|description)', 'description'),
     (r'^(priority|prioritas)', 'priority'), (r'^(type|tipe)', 'type'), (r'^status', 'status'), (r'^deep ?link', 'deeplink'),
+    (r'^(depends|bergantung)', 'depends_on'),
 ]
+
+ID_ANY = re.compile(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9]*')
+
+
+def roles_of(role_field):
+    """'{{role:owner}}, {{role:agent}}' / 'owner, agent' -> ['owner', 'agent'] (satu TC boleh >1 role: diuji per run role)."""
+    raw = str(role_field or '').strip()
+    if not raw:
+        return []
+    tagged = re.findall(r'\{\{\s*role\s*:\s*([^}]+?)\s*\}\}', raw, re.I)
+    items = tagged or re.split(r'\s*(?:,|;|/|\bdan\b|\band\b)\s*', raw, flags=re.I)
+    out = []
+    for r in items:
+        r = r.strip().lower()
+        if r and r not in out:
+            out.append(r)
+    return out
+
+
+def depends_of(tc):
+    return ID_ANY.findall(tc.get('depends_on') or '')
+
+
+def not_ready_reason(tc):
+    """Kriteria masuk eksekusi (standar): Status Ready & tidak menunggu Q-PM. None = siap."""
+    st = (tc.get('status') or '').strip().lower()
+    if st and st not in ('ready', 'siap'):
+        return f'Status TC "{tc.get("status")}" (belum Ready)'
+    b = (tc.get('blocked_by') or '').strip()
+    if b and b not in ('—', '-', '–', 'none', 'tidak ada'):
+        # "Q-29 (binding layer DB/LOG saja)" = hanya layer non-UI yang tertahan -> UI tetap boleh dijalankan
+        if re.search(r'\blayer\b', b, re.I) and not re.search(r'\bUI\b', b):
+            return None
+        return f'Blocked by: {b}'
+    return None
 
 def _key(name):
     n = name.strip().lower()
