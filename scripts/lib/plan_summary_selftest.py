@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Selftest kesepakatan eksekusi: qa_plan.py (1 run = 1 role, kriteria masuk, data yang sudah ada harus tertulis di skenario,
-langkah plan <-> langkah TC) dan qa_feature_summary.py (gabungan run per role). Workspace uji: work/ZZ_SELFTEST_PLAN/ (dihapus)."""
+langkah plan <-> langkah TC) dan qa_feature_summary.py (gabungan run per role). Workspace uji: projects/ZZ_SELFTEST_PLAN/ (dihapus)."""
 import json, os, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
-W = os.path.join(ROOT, 'work', 'ZZ_SELFTEST_PLAN'); F = os.path.join(W, 'feat')
+PROJ = os.path.join(ROOT, 'projects', 'ZZ_SELFTEST_PLAN'); W = os.path.join(PROJ, 'features'); F = os.path.join(W, 'feat')
 P = N = 0
 
 
@@ -18,7 +18,7 @@ def run(*a):
     return subprocess.run(['python3', *a], cwd=ROOT, capture_output=True, text=True, env={**os.environ, 'QA_ACTIVE_PROFILE': 'ZZ_SELFTEST_PLAN'})
 
 
-shutil.rmtree(W, ignore_errors=True); os.makedirs(os.path.join(F, 'runs'))
+shutil.rmtree(PROJ, ignore_errors=True); os.makedirs(os.path.join(F, 'runs'))
 TC = """# t
 ### ALL-T-FLT-POS-001: Filter (dua role)
 - **Priority**: P1 | **Type**: Functional | **Status**: Ready
@@ -118,5 +118,5 @@ ok(web_owner['status'] == 'PASSED' and web_owner['run_id'] == 'r2', 'summary fit
 ok(row['WEB-T-ACT-POS-002']['status'] == 'PASSED', 'summary fitur: TC satu role lolos -> PASSED')
 ok(row['WEB-T-Q-POS-004']['status'] == 'BLOCKED' and 'Q-07' in row['WEB-T-Q-POS-004']['notes'], 'summary fitur: TC menunggu PM tanpa hasil -> BLOCKED + alasan (NOT IN SCOPE run lain diabaikan)')
 ok(S['verdict']['verdict'] in ('CONDITIONAL GO', 'NO-GO', 'INSUFFICIENT DATA') and S['verdict']['verdict'] != 'GO', f"summary fitur: verdict tidak GO selama ada role belum diuji ({S['verdict']['verdict']})")
-shutil.rmtree(W, ignore_errors=True)
+shutil.rmtree(PROJ, ignore_errors=True)
 print(f'\n{P} PASS, {N} FAIL'); sys.exit(1 if N else 0)

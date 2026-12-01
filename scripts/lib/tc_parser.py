@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parser test case Markdown bersama (kontrak .agents/shared/standards/testcase.md), toleran format lama."""
+"""Parser test case Markdown bersama (kontrak agents/shared/standards/testcase.md), toleran format lama."""
 import re
 
 ID_RE = re.compile(r'^#{2,4}\s*([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9_-]*)\s*[:\-–]\s*(.+?)\s*$')

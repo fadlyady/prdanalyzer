@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "browser-qa-guard": {
+      "command": "node",
+      "args": ["mcp/browser-qa/src/index.js"],
+      "env": { "NODE_ENV": "development" }
+    }
+  }
+}

@@ -18,8 +18,8 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { ApprovalBroker } from '../mcp-server-browser-qa/src/approval.js';
-import { validatePlan, sha256File, signApproval, approvalPath, loadApprovedPlan, hostSha, planCases } from '../mcp-server-browser-qa/src/plan-lock.js';
+import { ApprovalBroker } from '../mcp/browser-qa/src/approval.js';
+import { validatePlan, sha256File, signApproval, approvalPath, loadApprovedPlan, hostSha, planCases } from '../mcp/browser-qa/src/plan-lock.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { readQaEnv } = createRequire(import.meta.url)('./lib/qa-env.cjs');

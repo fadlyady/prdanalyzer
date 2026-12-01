@@ -31,6 +31,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from tc_parser import parse, roles_of, depends_of, not_ready_reason  # noqa: E402
+import qa_paths  # noqa: E402
 
 ACTIONS = ['navigate', 'click', 'dblclick', 'fill', 'select', 'check', 'uncheck', 'press', 'keyboard', 'upload', 'hover', 'reload', 'scroll', 'wait_for_selector']
 MOB_ACTIONS = ['tap', 'long_press', 'double_tap', 'type', 'clear', 'scroll', 'swipe', 'back', 'hide_keyboard', 'press_key', 'wait']
@@ -371,7 +372,7 @@ def validate(plan_path):
         warns.append(f'{len(sched)} data terjadwal tanpa teardown (keputusan user: nonaktifkan di akhir run) — jalankan: python3 scripts/qa_plan.py add-teardown {rel(plan_path)}')
     if platform == 'android':
         for f in plan.get('supportFiles') or []:
-            if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file di mobile-execution/automate-support/')
+            if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file (dicari di test-data/files fitur lalu runner-skill/testcase-support/fixtures/)')
     return plan, errs, warns
 
 
@@ -450,12 +451,13 @@ def cmd_add_teardown(args):
     path_ = args[0]; plan = json.load(open(path_, encoding='utf-8'))
     alias = opt(args, '--alias') or secrets_env()[0]
     if not alias: sys.exit('--alias wajib (atau QA_ACTIVE_PROFILE di .env).')
-    reg_p = os.path.join(ROOT, 'profiles', alias, 'knowledge', plan.get('platform') if plan.get('platform') == 'android' else 'web', 'selectors', 'registry.json')
-    if not os.path.isfile(reg_p): sys.exit(f'Registry selector tidak ada: {rel(reg_p)}')
-    reg = json.load(open(reg_p, encoding='utf-8'))
+    sel_dir = qa_paths.selectors_dir(alias, plan.get('platform') if plan.get('platform') == 'android' else 'web')
+    if not (os.path.isfile(os.path.join(sel_dir, '_index.json')) or os.path.isfile(os.path.join(sel_dir, 'registry.json'))):
+        sys.exit(f'Registry selector tidak ada: {rel(sel_dir)}/')
+    reg = qa_paths.load_registry(sel_dir, alias)
     try:
         import yaml  # noqa: F401
-        sets = (yaml.safe_load(open(os.path.join(ROOT, 'profiles', alias, 'data', 'sets.yaml'), encoding='utf-8')) or {}).get('staging', {})
+        sets = (yaml.safe_load(open(qa_paths.project_path('data_sets', alias), encoding='utf-8')) or {}).get('staging', {})
     except Exception:  # noqa: BLE001
         sets = {}
 

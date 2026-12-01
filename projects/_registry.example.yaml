@@ -1,0 +1,9 @@
+# Contoh projects/_registry.yaml (file asli lokal, di-gitignore).
+# Dipakai step M0 "Project resolution" (prd-analyzer-business): cocokkan nama produk/surface di dokumen
+# dengan detect_keywords, lalu KONFIRMASI ke user. Sumber kebenaran tetap projects/<slug>/project.yaml.
+projects:
+  contoh-produk:
+    alias: APP_X
+    display_name: Contoh Produk
+    surfaces: [dashboard-web, mobile-app]
+    detect_keywords: [contoh produk, dashboard contoh]

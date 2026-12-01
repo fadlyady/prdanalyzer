@@ -10,7 +10,7 @@
  * - [STRICT SIDEBAR SCOPING] Auto-expands ONLY menu accordions inside sidebar (zero mutation risks)
  * - [UNIVERSAL SUBMENU RESOLUTION] Resolves span[role="link"], a[href], and button sub-items
  * - [DEEP SEQUENTIAL TRAVERSAL] Clicks each submenu, waits for page load, extracts full CTA/input catalog
- * - Writes Dual-Format Output: Hierarchical JSON and Markdown to ./strukturmenu/<app-name>/
+ * - Writes Dual-Format Output: Hierarchical JSON and Markdown to projects/<slug>/knowledge/web/live-analyzer/<app-name>/
  * - Performs Comparative UI Drift Analysis (Diffing new visit vs previous visit)
  * - Updates latest.json and latest.md pointers
  */
@@ -22,14 +22,12 @@ const { spawn } = require('child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const ENV_PATH = path.join(PROJECT_ROOT, '.env');
-const docAnalyzerStrukturDir = path.join(PROJECT_ROOT, 'doc-analyzer', 'strukturmenu');
-// Pondasi P1: knowledge web disimpan di profil aplikasi aktif (lokal); tanpa profil -> lokasi lama.
-const ACTIVE_PROFILE = require(path.join(PROJECT_ROOT, 'scripts', 'lib', 'qa-env.cjs')).activeProfile(PROJECT_ROOT);
-const STRUKTUR_MENU_DIR = ACTIVE_PROFILE.alias ? path.join(ACTIVE_PROFILE.profileDir, 'knowledge', 'web') : fs.existsSync(docAnalyzerStrukturDir)
-  ? docAnalyzerStrukturDir
-  : (fs.existsSync(path.join(PROJECT_ROOT, 'strukturmenu'))
-      ? path.join(PROJECT_ROOT, 'strukturmenu')
-      : docAnalyzerStrukturDir);
+// Pondasi P1: knowledge web disimpan di project aktif (projects/<slug>/knowledge/web, lokal);
+// tanpa project aktif -> runner-skill/browser-execution/_unassigned-runs/_menu-structure.
+const QA_ENV_ = require(path.join(PROJECT_ROOT, 'scripts', 'lib', 'qa-env.cjs'));
+const ACTIVE_PROFILE = QA_ENV_.activeProfile(PROJECT_ROOT);
+const STRUKTUR_MENU_DIR = ACTIVE_PROFILE.alias ? path.join(ACTIVE_PROFILE.projectDir, 'knowledge', 'web')
+  : path.join(QA_ENV_.unassignedRunsDir(PROJECT_ROOT, 'web'), '_menu-structure');
 const CDP_PORT = process.env.CDP_PORT || '9222';
 const CDP_URL = process.env.CDP_URL || `http://localhost:${CDP_PORT}`;
 
@@ -1004,7 +1002,7 @@ async function main() {
     }
   }
 
-  // Tier B: Fallback check in legacy/manual app directory (e.g. doc-analyzer/strukturmenu/<modul>/)
+  // Tier B: Fallback check in legacy/manual app directory (e.g. projects/<slug>/knowledge/web/<modul>/)
   if (!previousVisitData) {
     const legacyAppDir = path.join(STRUKTUR_MENU_DIR, appName);
     if (fs.existsSync(legacyAppDir)) {

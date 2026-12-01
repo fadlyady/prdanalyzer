@@ -26,7 +26,7 @@ def mk(path, text):
 
 sec = mk(f'.secrets/{ALIAS}.env', 'E2E_BASE_URL_STAGING=http://localhost:1\nUSER_OWNER_1=x\nPASS_OWNER_1=y\nQA_TEST_RECIPIENTS=628999000111:Andi Uji Coba\n'
          'QA_TEST_RECIPIENT_ALLOWLIST=grupQA\nQA_MUTATION_MAX=full_external\nQA_REVIEWER_NAME=QA\n')
-mk(f'profiles/{ALIAS}/data/sets.yaml', 'staging:\n  ct:\n    ada:\n      value: "Nilai A"\n    skipme:\n      value: "<SKIP 2026-12-01: belum ada>"\n    kosong:\n      value: "<isi saat M3>"\n')
+mk(f'projects/{ALIAS}/data/sets.yaml', 'staging:\n  ct:\n    ada:\n      value: "Nilai A"\n    skipme:\n      value: "<SKIP 2026-12-01: belum ada>"\n    kosong:\n      value: "<isi saat M3>"\n')
 reg = {'schema': 'qa-selectors/v1', 'alias': ALIAS, 'platform': 'web', 'call_rules': [], 'ui_patterns': {}, 'known_issues': [],
        'pages': {'list': {'paths': ['/list'], 'elements': {
            'search': {'label': 'Cari', 'action': 'fill', 'target': {'placeholder': 'Cari nama'}, 'confidence': 'verified'},
@@ -34,8 +34,8 @@ reg = {'schema': 'qa-selectors/v1', 'alias': ALIAS, 'platform': 'web', 'call_rul
            'toggle': {'label': 'Aktifkan', 'action': 'click', 'target': {'role': 'switch'}, 'mutation': {'category': 'state_change'}, 'confidence': 'candidate'}}}},
        'flows': {'teardown.scheduled': {'steps': ['nav:/list', 'list.search', 'list.gear', 'list.toggle'], 'values': {'list.search': '{{record}}'},
                                         'teardown': 'nonaktif', 'checks': {'list.toggle': [{'assert': 'text_visible', 'expected': 'Nonaktif'}]}}}}
-mk(f'profiles/{ALIAS}/knowledge/web/selectors/registry.json', json.dumps(reg))
-tc_md = mk(f'work/{ALIAS}/feat/02-testcases.md', """# TC
+mk(f'projects/{ALIAS}/knowledge/web/selectors/registry.json', json.dumps(reg))
+tc_md = mk(f'projects/{ALIAS}/features/feat/02-testcases.md', """# TC
 
 ### WEB-CT-NEG-001: Upload dan kirim
 - **Priority**: P2 | **Type**: Negative | **Status**: Ready
@@ -64,7 +64,7 @@ tc_md = mk(f'work/{ALIAS}/feat/02-testcases.md', """# TC
 try:
     # ---- readiness tahap TC ----
     code, out = run('scripts/qa_readiness.py', 'tc', tc_md)
-    req = open(os.path.join(ROOT, f'work/{ALIAS}/feat/01-data-requirements.md'), encoding='utf-8').read()
+    req = open(os.path.join(ROOT, f'projects/{ALIAS}/features/feat/01-data-requirements.md'), encoding='utf-8').read()
     ok(code == 1 and 'Kurang' in req and 'Di-skip' in req and 'ct_tidak_ada.csv' in req, f'readiness tc: data kurang/di-skip/file hilang terdeteksi ({out.strip()[:90]})')
     ok('628999000111' not in req and 'Andi Uji Coba' not in req, 'readiness tc: nilai .secrets tidak ditulis ke laporan')
     run('scripts/qa_readiness.py', 'tc', tc_md, '--mark-blocked')
@@ -75,9 +75,9 @@ try:
     # ---- validator plan ----
     def plan_with(steps, **extra):
         p = {'schema': 'qa-plan/v1', 'platform': 'web', 'feature': 'feat', 'role': 'owner', 'mode': 'full_external', 'approval_granularity': 'plan',
-             'source': {'testcases': f'work/{ALIAS}/feat/02-testcases.md', 'sha256': 'x'},
+             'source': {'testcases': f'projects/{ALIAS}/features/feat/02-testcases.md', 'sha256': 'x'},
              'testcases': [{'id': 'WEB-CT-POS-002', 'steps': steps}], **extra}
-        f = os.path.join(ROOT, f'work/{ALIAS}/feat/plans/t.plan.json'); os.makedirs(os.path.dirname(f), exist_ok=True)
+        f = os.path.join(ROOT, f'projects/{ALIAS}/features/feat/plans/t.plan.json'); os.makedirs(os.path.dirname(f), exist_ok=True)
         json.dump(p, open(f, 'w'), ensure_ascii=False); return f
     nav = {'id': 'S1', 'tcStep': 1, 'action': 'navigate', 'target': {'path': '/list'}}
     code, out = run('scripts/qa_plan.py', 'validate', plan_with([nav, {'id': 'S2', 'tcStep': 1, 'action': 'fill', 'target': {'placeholder': 'Cari nama'}}]))
@@ -116,7 +116,7 @@ try:
 
     # ---- readiness sebelum eksekusi ----
     code, out = run('scripts/qa_readiness.py', 'run', pf)
-    rd = open(os.path.join(ROOT, f'work/{ALIAS}/feat/02-readiness.md'), encoding='utf-8').read()
+    rd = open(os.path.join(ROOT, f'projects/{ALIAS}/features/feat/02-readiness.md'), encoding='utf-8').read()
     ok('Kredensial role owner' in rd and 'Key dirujuk plan: QA_TEST_RECIPIENTS' in rd and 'Penerima data uji' in rd and 'Tanggal {{date:+35d' in rd and 'Senin' not in 'x',
        f'readiness run: kredensial, key dirujuk, penerima, pratinjau tanggal ({out.strip()[:80]})')
     if os.environ.get('CT_DEBUG'): print(rd)
@@ -124,7 +124,7 @@ try:
 finally:
     for f in created:
         if os.path.exists(f): os.remove(f)
-    for d in (f'profiles/{ALIAS}', f'work/{ALIAS}'):
+    for d in (f'projects/{ALIAS}',):
         shutil.rmtree(os.path.join(ROOT, d), ignore_errors=True)
 
 print(f"\n{P['pass']} PASS, {P['fail']} FAIL"); sys.exit(1 if P['fail'] else 0)

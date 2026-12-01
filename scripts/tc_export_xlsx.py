@@ -2,8 +2,8 @@
 """
 Ekspor 02-testcases.md -> 02-testcases.xlsx (D6): 15 kolom lama TIDAK diubah + 6 kolom baru di kanan.
 
-  python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md [--out file.xlsx] [--project <kode>]
-  python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md --verify   # cek Excel vs Markdown 1-ke-1
+  python3 scripts/tc_export_xlsx.py projects/<slug>/features/<fitur>/02-testcases.md [--out file.xlsx] [--project <kode>]
+  python3 scripts/tc_export_xlsx.py projects/<slug>/features/<fitur>/02-testcases.md --verify   # cek Excel vs Markdown 1-ke-1
 Kolom 16-21 (platforms, layers, role, covers, blocked_by, test_data) boleh dihapus untuk tools yang hanya menerima 15 kolom.
 """
 import os, sys
