@@ -72,6 +72,8 @@ export class BrowserManager {
   }
 
   findChromeExecutable() {
+    // Override untuk CI/E2E (mis. Chromium Playwright): QA_CHROME_PATH (variabel proses, bukan .secrets)
+    if (process.env.QA_CHROME_PATH && fs.existsSync(process.env.QA_CHROME_PATH)) return process.env.QA_CHROME_PATH;
     if (process.platform === 'darwin') {
       const macPaths = [
         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -126,6 +128,7 @@ export class BrowserManager {
       `--user-data-dir=${tempProfileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
+      ...String(process.env.QA_CHROME_EXTRA_ARGS || '').split(' ').filter(Boolean), // mis. "--headless=new --no-sandbox" untuk CI
       'about:blank' // target dibuka di sesi terisolasi, bukan di profil persisten
     ];
 

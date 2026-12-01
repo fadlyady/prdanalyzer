@@ -7,21 +7,29 @@
  *    atau saat jendela ketat (aksi yang diklaim "navigation"/tanpa mutasi).
  *  - Jendela izin dibuka sesaat sebelum aksi mutasi yang lolos guard/disetujui dan saat login.
  * Konfigurasi profil: QA_NETWORK_GUARD=enforce|observe|off, QA_NETWORK_GUARD_POST=observe|enforce,
- *   QA_READONLY_REQUEST_PATTERNS (regex, koma), QA_NETWORK_GUARD_IGNORE_HOSTS, QA_NETWORK_MUTATION_WINDOW_MS (8000).
+ *   QA_READONLY_REQUEST_PATTERNS (regex, koma), QA_NETWORK_GUARD_IGNORE_HOSTS, QA_NETWORK_MUTATION_WINDOW_MS (8000), QA_RESOURCE_ID_KEYS (key ID tambahan di respons mutasi, koma).
  */
 const list = v => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
 const DEFAULT_IGNORE = ['google-analytics.com', 'analytics.google.com', 'googletagmanager.com', 'doubleclick.net', 'segment.io', 'segment.com',
   'sentry.io', 'mixpanel.com', 'hotjar.com', 'clarity.ms', 'amplitude.com', 'facebook.com', 'facebook.net', 'datadoghq.com', 'newrelic.com', 'nr-data.net', 'intercom.io'];
+/** ID resource dari respons JSON (id/uuid/key di akar, di data, atau data[0]). Nilai saja, tanpa isi lain respons. */
+export function extractId(txt, keys = []) {
+  let o; try { o = JSON.parse(String(txt).slice(0, 200000)); } catch { return null; }
+  const pick = x => (x && typeof x === 'object' && !Array.isArray(x) ? (['id', 'uuid', 'key', ...keys].map(k => x[k]).find(v => v !== undefined && v !== null) ?? null) : null);
+  const v = pick(o) ?? pick(o && o.data) ?? (Array.isArray(o && o.data) ? pick(o.data[0]) : null) ?? pick(o && o.result);
+  return v === null || v === undefined || typeof v === 'object' ? null : String(v).slice(0, 80);
+}
 const maskPath = u => { try { const x = new URL(u); return `${x.pathname}${x.search ? '?…' : ''}`; } catch { return String(u).slice(0, 80); } };
 
 export class NetworkGuard {
-  constructor(env = {}) { this.reload(env); this.events = []; this.failed = []; this.consoleErrors = []; this.allowUntil = 0; this.strictUntil = 0; this.attached = new WeakSet(); this.policyMode = () => 'safe'; }
+  constructor(env = {}) { this.reload(env); this.events = []; this.failed = []; this.consoleErrors = []; this.mutations = []; this.allowUntil = 0; this.strictUntil = 0; this.attached = new WeakSet(); this.policyMode = () => 'safe'; }
   reload(env = {}) {
     this.mode = ['enforce', 'observe', 'off'].includes(env.QA_NETWORK_GUARD) ? env.QA_NETWORK_GUARD : 'enforce';
     this.enforcePost = env.QA_NETWORK_GUARD_POST === 'enforce';
     this.ignoreHosts = [...DEFAULT_IGNORE, ...list(env.QA_NETWORK_GUARD_IGNORE_HOSTS)];
     this.readonly = list(env.QA_READONLY_REQUEST_PATTERNS).map(p => { try { return new RegExp(p, 'i'); } catch { return null; } }).filter(Boolean);
     this.windowMs = Number(env.QA_NETWORK_MUTATION_WINDOW_MS || 8000);
+    this.idKeys = list(env.QA_RESOURCE_ID_KEYS); // key ID tambahan khusus app (mis. di .secrets/<ALIAS>.env), default: id, uuid, key
     return this;
   }
   get active() { return this.mode !== 'off'; }
@@ -41,10 +49,25 @@ export class NetworkGuard {
       p.on('pageerror', e => this.consoleErrors.push({ t: Date.now(), text: `pageerror: ${String(e.message).slice(0, 300)}` }));
     };
     context.pages().forEach(hookPage); context.on('page', hookPage);
-    context.on('response', r => { try { if (r.status() >= 400) this.failed.push({ t: Date.now(), method: r.request().method(), path: maskPath(r.url()), status: r.status() }); } catch { /* */ } });
+    context.on('response', r => {
+      try {
+        const req = r.request(); const st = r.status();
+        if (st >= 400) this.failed.push({ t: Date.now(), method: req.method(), path: maskPath(r.url()), status: st });
+        // Audit: SEMUA request yang mengubah data dicatat beserta status (termasuk 2xx) dan ID resource dari respons.
+        const kind = this.classifySafe(req);
+        if (kind) {
+          const ev = { t: Date.now(), method: req.method(), path: maskPath(r.url()), status: st, kind };
+          this.mutations.push(ev);
+          if (st < 400 && /json/i.test(r.headers()['content-type'] || '')) {
+            r.text().then(txt => { const id = extractId(txt, this.idKeys); if (id) ev.resourceId = id; }).catch(() => {});
+          }
+        }
+      } catch { /* */ }
+    });
     context.on('requestfailed', r => { try { const f = r.failure(); if (f && !/blockedbyclient/i.test(f.errorText)) this.failed.push({ t: Date.now(), method: r.method(), path: maskPath(r.url()), status: f.errorText }); } catch { /* */ } });
   }
 
+  classifySafe(req) { try { return this.classify(req); } catch { return null; } }
   classify(req) {
     const method = req.method().toUpperCase();
     if (['GET', 'HEAD', 'OPTIONS'].includes(method)) return null;
@@ -74,11 +97,12 @@ export class NetworkGuard {
 
   signals(since = 0) {
     const f = a => a.filter(x => x.t >= since);
-    return { failedResponses: f(this.failed).slice(-30), consoleErrors: f(this.consoleErrors).slice(-30), networkGuard: f(this.events).slice(-50) };
+    return { failedResponses: f(this.failed).slice(-30), consoleErrors: f(this.consoleErrors).slice(-30), networkGuard: f(this.events).slice(-50), mutationResponses: f(this.mutations).slice(-50) };
   }
   summary() {
     const by = d => this.events.filter(e => e.decision === d).length;
-    return { mode: this.mode, postMode: this.enforcePost ? 'enforce' : 'observe', blocked: by('BLOCKED'), unexpected: by('UNEXPECTED'), postObserved: by('OBSERVED'), allowed: by('ALLOWED'), failedResponses: this.failed.length, consoleErrors: this.consoleErrors.length };
+    return { mode: this.mode, postMode: this.enforcePost ? 'enforce' : 'observe', blocked: by('BLOCKED'), unexpected: by('UNEXPECTED'), postObserved: by('OBSERVED'), allowed: by('ALLOWED'),
+      failedResponses: this.failed.length, consoleErrors: this.consoleErrors.length, mutationResponses: this.mutations.length, mutationResponses2xx: this.mutations.filter(m => m.status < 400).length };
   }
-  reset() { this.events = []; this.failed = []; this.consoleErrors = []; this.closeWindows(); }
+  reset() { this.events = []; this.failed = []; this.consoleErrors = []; this.mutations = []; this.closeWindows(); }
 }

@@ -17,6 +17,7 @@ import { TOOLS } from './tools.js';
 import { MutationGuard, BuildGuard, CredentialVault } from './guards.js';
 import { ApprovalBroker, describeAction } from '../../mcp-server-browser-qa/src/approval.js';
 import { loadApprovedPlan, PlanLock } from '../../mcp-server-browser-qa/src/plan-lock.js';
+import { ChainLog } from '../../mcp-server-browser-qa/src/audit.js';
 import { Device, listDevices, apkInfo, ensureAppium, appiumUp, sleep } from './device.js';
 import { MobileSession } from './session.js';
 import { screenType } from './ui-tree.js';
@@ -61,7 +62,14 @@ const rel = p => path.relative(ROOT, p);
 const out = (obj) => ({ content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
 const fail = (msg, extra = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ status: 'ERROR', error: msg, ...extra }, null, 2) }], isError: true });
 const need = () => { if (!S.session) throw new Error('Sesi belum aktif. Jalankan qa_init_app terlebih dahulu.'); return S.session; };
-const logAction = (o) => { if (S.run) fs.appendFileSync(path.join(S.run.dir, 'actions.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...o }) + '\n'); };
+// actions.jsonl berantai hash (audit, sama dengan browser — mcp-server-browser-qa/src/audit.js)
+const actionChain = new ChainLog(null);
+const logAction = (o) => {
+  if (!S.run) return;
+  const f = path.join(S.run.dir, 'actions.jsonl');
+  if (actionChain.file !== f) actionChain.setFile(f);
+  actionChain.append({ t: new Date().toISOString(), ...o });
+};
 const apks = () => (fs.existsSync(DIRS.apk) ? fs.readdirSync(DIRS.apk).filter(f => f.endsWith('.apk')) : []);
 
 const H = {};
@@ -415,12 +423,16 @@ H.qa_load_plan = async ({ planPath }) => {
   if (!r.ok) return out({ status: 'PLAN_REJECTED', reason: r.reason });
   if ((r.plan.platform || 'web') !== 'android') return out({ status: 'PLAN_REJECTED', reason: `Plan untuk platform ${r.plan.platform || 'web'}, bukan android.` });
   if (S.loggedRole && S.loggedRole.role !== String(r.plan.role).toLowerCase()) return out({ status: 'PLAN_REJECTED', reason: `Run ini sudah login sebagai ${S.loggedRole.role}; plan untuk role ${r.plan.role}. 1 run = 1 role.` });
-  try { mutationGuard.setMode(r.plan.mode, { actor: `plan-approval:${r.approval.approved_by}` }); } catch (e) { return out({ status: 'PLAN_REJECTED', reason: e.message }); }
+  // Pilihan user di dialog persetujuan (2026-12-01): Dibatasi = hanya-baca; kirim ke pihak luar & finansial = centang terpisah.
+  let effMode = r.approval.restricted ? 'safe' : r.plan.mode;
+  if (effMode === 'full_external' && r.approval.allow_external === false) effMode = 'full';
+  try { mutationGuard.setMode(effMode, { actor: `plan-approval:${r.approval.approved_by}` }); } catch (e) { return out({ status: 'PLAN_REJECTED', reason: e.message }); }
+  mutationGuard.setFinancialApproval(!r.approval.restricted && r.approval.allow_financial === true);
   planLock = new PlanLock(r);
   mutationGuard.record({ status: 'PLAN_LOADED', category: 'plan', target: path.basename(r.file), reason: `sha ${r.sha.slice(0, 12)} disetujui ${r.approval.approved_by} via ${r.approval.channel}` });
   if (S.run) fs.writeFileSync(path.join(S.run.dir, 'plan_snapshot.json'), JSON.stringify({ file: rel(r.file), sha256: r.sha, approval: { by: r.approval.approved_by, at: r.approval.approved_at, channel: r.approval.channel }, plan: r.plan }, null, 2));
-  logAction({ tool: 'load_plan', plan: rel(r.file), sha: r.sha, role: r.plan.role, mode: r.plan.mode });
-  return out({ status: 'PLAN_LOCKED', plan: rel(r.file), sha256: r.sha, role: r.plan.role, mode: r.plan.mode, approvedBy: r.approval.approved_by, approvedAt: r.approval.approved_at,
+  logAction({ tool: 'load_plan', plan: rel(r.file), sha: r.sha, role: r.plan.role, mode: effMode, restricted: Boolean(r.approval.restricted), alias: r.approval.alias || null });
+  return out({ status: 'PLAN_LOCKED', plan: rel(r.file), sha256: r.sha, role: r.plan.role, mode: effMode, restricted: Boolean(r.approval.restricted), approvedBy: r.approval.approved_by, approvedAt: r.approval.approved_at,
     testcases: [...planLock.cases.values()].filter(c => c.kind === 'tc').map(c => c.id), mutationPolicy: mutationGuard.summary(),
     notice: 'Setiap qa_execute_action / qa_device_control wajib tcId + stepId dari plan. Aksi atau mutasi di luar plan = PLAN_VIOLATION.' });
 };

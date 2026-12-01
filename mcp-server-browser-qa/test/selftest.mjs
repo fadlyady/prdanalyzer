@@ -17,7 +17,7 @@ let pass = 0, failN = 0; const ok = (c, m) => { c ? pass++ : failN++; console.lo
 // ---- 1. MCP protocol ----
 const client = new Client({ name: 'selftest', version: '1.0.0' });
 await client.connect(new StdioClientTransport({ command: 'node', args: [path.join(here, '../src/index.js')] }));
-const { tools } = await client.listTools(); ok(tools.length === 18, `listTools = ${tools.length} tools`);
+const { tools } = await client.listTools(); ok(tools.length === 19, `listTools = ${tools.length} tools`);
 const raw = async (name, args = {}) => (await client.callTool({ name, arguments: args }));
 const call = async (name, args = {}) => JSON.parse((await raw(name, args)).content[0].text);
 ok((await call('qa_set_mutation_permission')).status === 'CURRENT_POLICY', 'tanpa argumen -> baca policy');
@@ -86,10 +86,18 @@ ok(pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S1', action: 'navigate', path: '/pela
 pl.mark('WEB-ZZ-001', 'S1', 'executed');
 ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'click', el: { placeholder: 'Cari nama' } }).ok, 'plan: aksi berbeda dari plan -> violation');
 ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', el: { text: 'Kolom lain', placeholder: 'Email' } }).ok, 'plan: target berbeda -> violation');
-ok(pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' } }).ok, 'plan: fill target sesuai');
-ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, detectedCategory: 'delete' }).ok, 'plan: mutasi tidak dideklarasikan -> violation');
+ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Data lain' }).ok, 'plan: nilai fill berbeda dari plan -> violation (kunci nilai)');
+ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' } }).ok, 'plan: fill tanpa nilai padahal plan mengunci nilai -> violation');
+ok(pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Contoh A' }).ok, 'plan: fill target & nilai sesuai');
+const und = pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Contoh A', detectedCategory: 'delete' });
+ok(und.ok && und.undeclaredDetected === 'delete' && und.warnings.some(w => w.code === 'CATEGORY_MISMATCH'), 'plan (otoritas): terbaca delete tapi tidak dideklarasikan -> peringatan, jalan tanpa jendela mutasi');
+ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Contoh A', detectedCategory: 'external' }).ok, 'plan: kategori keras (external) tidak dideklarasikan -> violation');
+const plOld = new PlanLock({ plan: { ...plan, authority: false }, approval: { approved_by: 'u' }, sha: 'x', file: '/tmp/zz.plan.json' });
+ok(!plOld.check({ tcId: 'WEB-ZZ-001', stepId: 'S2', action: 'fill', target: { placeholder: 'Cari nama' }, value: 'Contoh A', detectedCategory: 'delete' }).ok, 'plan authority:false -> perilaku lama (violation)');
 ok(pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S3', action: 'click', el: { text: 'Simpan' }, detectedCategory: 'create' }).ok, 'plan: mutasi yang dideklarasikan -> lolos (lanjut persetujuan)');
-ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S3', action: 'click', el: { text: 'Hapus Simpan' }, detectedCategory: 'delete' }).ok, 'plan: mutasi lebih berisiko dari deklarasi -> violation');
+const hi = pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S3', action: 'click', el: { text: 'Hapus Simpan' }, detectedCategory: 'delete' });
+ok(hi.ok && hi.warnings.length, 'plan (otoritas): terbaca lebih berisiko dari deklarasi (bukan kategori keras) -> peringatan, kategori plan dipakai');
+ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S3', action: 'click', el: { text: 'Bayar Simpan' }, detectedCategory: 'financial' }).ok, 'plan: terbaca finansial padahal deklarasi create -> violation');
 pl.mark('WEB-ZZ-001', 'S3', 'executed');
 ok(!pl.check({ tcId: 'WEB-ZZ-001', stepId: 'S1', action: 'navigate', path: '/pelanggan' }).ok, 'plan: urutan mundur -> violation');
 ok(!pl.check({ tcId: 'CH-1', action: 'click', detectedCategory: 'create' }).ok, 'plan: charter tidak boleh memutasi');

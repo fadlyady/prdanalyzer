@@ -5,10 +5,11 @@
 
 Sumber: run_results.json (qa_record_result), run_meta.json, plan_snapshot.json + plan_conformance.json (kunci plan),
 mutation_ledger.jsonl (mutasi/persetujuan), network_signals.json, charters.json (opsional, hasil charter nyata).
-Verdict dihitung modul tunggal scripts/lib/verdict.py. Ada PLAN_VIOLATION / mutasi tanpa persetujuan -> run INVALID:
-verdict tidak boleh GO/CONDITIONAL GO sebelum direview (menjadi INSUFFICIENT DATA dengan alasan).
+Verdict dihitung modul tunggal scripts/lib/verdict.py. Ada PLAN_VIOLATION / mutasi tanpa persetujuan / rantai hash log
+rusak (actions.jsonl, mutation_ledger.jsonl) -> run INVALID: verdict tidak boleh GO/CONDITIONAL GO sebelum direview
+(menjadi INSUFFICIENT DATA dengan alasan). Audit: approval.json, data_inventory.json (data dibuat/diubah/dihapus/terkirim + teardown).
 """
-import json, os, subprocess, sys
+import hashlib, json, os, subprocess, sys
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
@@ -23,6 +24,32 @@ def load(p, default=None):
         return json.load(open(p, encoding='utf-8'))
     except Exception:  # noqa: BLE001
         return default
+
+
+def canon(o):
+    return json.dumps(o, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def verify_chain(path):
+    """Rantai hash log .jsonl (sama dengan mcp-server-browser-qa/src/audit.js). File lama tanpa hash = 'unchained'."""
+    if not os.path.exists(path):
+        return {'ok': True, 'entries': 0, 'missing': True}
+    lines = [l for l in open(path, encoding='utf-8').read().split('\n') if l.strip()]
+    prev, chained = 'GENESIS', 0
+    for i, line in enumerate(lines, 1):
+        try:
+            o = json.loads(line)
+        except Exception:  # noqa: BLE001
+            return {'ok': False, 'entries': len(lines), 'broken_at': i, 'reason': 'baris bukan JSON'}
+        if 'h' not in o:
+            if chained: return {'ok': False, 'entries': len(lines), 'broken_at': i, 'reason': 'entri tanpa hash di tengah rantai'}
+            continue
+        h = o.pop('h')
+        if o.get('prev') != prev: return {'ok': False, 'entries': len(lines), 'broken_at': i, 'reason': 'prev tidak cocok (entri dihapus/disisipkan)'}
+        if hashlib.sha256(canon(o).encode('utf-8', 'surrogatepass')).hexdigest() != h:
+            return {'ok': False, 'entries': len(lines), 'broken_at': i, 'reason': 'hash tidak cocok (entri diubah)'}
+        prev, chained = h, chained + 1
+    return {'ok': True, 'entries': len(lines), 'chained': chained, 'unchained': chained == 0 and len(lines) > 0}
 
 
 def main():
@@ -51,12 +78,19 @@ def main():
     approved = [e for e in ledger if e.get('status') == 'APPROVED']
     unapproved = [e for e in executed if not e.get('approved') and e.get('mode') in ('ask',)]
     violations = (conf or {}).get('violations', []) + [e for e in ledger if e.get('status') in ('NAV_CLAIM_VIOLATION', 'DOMAIN_VIOLATION')]
-    invalid = bool(violations) or bool(unapproved)
+    chains = {'actions': verify_chain(os.path.join(run, 'actions.jsonl')), 'mutation_ledger': verify_chain(lp)}
+    broken = [k for k, c in chains.items() if not c.get('ok')]
+    invalid = bool(violations) or bool(unapproved) or bool(broken)
+    approval = load(os.path.join(run, 'approval.json'), {}) or {}
+    inv = load(os.path.join(run, 'data_inventory.json'), {}) or {}
+    pending_teardown = [x for x in inv.get('items', []) if x.get('lifecycle') == 'scheduled' and x.get('teardown') not in ('nonaktif', 'dihapus', 'keep')]
+    warnings = [e for e in ledger if e.get('status') == 'WARNING']
     v = compute_verdict(res, None, reviewed=os.path.isfile(os.path.join(run, 'review.json')))
     rec, reason = v['verdict'], verdict_summary(v)
     if invalid and rec in ('GO', 'CONDITIONAL GO'):
         rec = 'INSUFFICIENT DATA'
-        reason = f'RUN INVALID ({len(violations)} pelanggaran plan/guard, {len(unapproved)} mutasi tanpa persetujuan) — verdict ditahan sampai direview. ' + reason
+        reason = (f'RUN INVALID ({len(violations)} pelanggaran plan/guard, {len(unapproved)} mutasi tanpa persetujuan'
+                  f'{", log audit rusak: " + ", ".join(broken) if broken else ""}) — verdict ditahan sampai direview. ') + reason
     roles = {}
     for r in res:
         roles.setdefault((r.get('role') or 'default').lower(), []).append({'id': r['id'], 'title': r.get('title', ''), 'action': (r.get('layers') and json.dumps(r['layers'], ensure_ascii=False)) or '-',
@@ -82,6 +116,11 @@ def main():
                      'approvals': [{k: e.get(k) for k in ('tcId', 'step', 'category', 'decision', 'channel', 't')} for e in approved][:40],
                      'unapproved_in_ask': len(unapproved)},
         'network_guard': net.get('summary'),
+        'audit': {'chains': chains, 'broken': broken,
+                  'approval': {k: approval.get(k) for k in ('approved_by', 'approved_at', 'expires_at', 'channel', 'alias', 'restricted', 'allow_financial', 'allow_external', 'effective_mode', 'data_tag')} if approval else None,
+                  'plan_warnings': [{k: e.get(k) for k in ('tcId', 'step', 'code', 'reason')} for e in warnings][:40],
+                  'mutation_requests': sum(len(e.get('requests') or []) for e in executed)},
+        'data_inventory': {'items': inv.get('items', []), 'summary': inv.get('summary'), 'scheduled_pending_teardown': [x.get('key') for x in pending_teardown]},
     }
     out_json = os.path.join(run, 'report_data.json')
     json.dump(data, open(out_json, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
@@ -90,7 +129,8 @@ def main():
     os.makedirs(rep_dir, exist_ok=True)
     out = os.path.join(rep_dir, f'Report_{os.path.basename(run)}.docx')
     subprocess.run([sys.executable, GEN, out_json, out], check=True, stdout=subprocess.DEVNULL)
-    print(f"{rec} | run {'INVALID' if invalid else 'VALID'} | {counts['total']} TC | laporan: {os.path.relpath(out, ROOT)}")
+    print(f"{rec} | run {'INVALID' if invalid else 'VALID'} | {counts['total']} TC | log audit {'RUSAK: ' + ', '.join(broken) if broken else 'utuh'}"
+          f" | data {len(inv.get('items', []))} (teardown tertunda {len(pending_teardown)}) | laporan: {os.path.relpath(out, ROOT)}")
 
 
 if __name__ == '__main__':

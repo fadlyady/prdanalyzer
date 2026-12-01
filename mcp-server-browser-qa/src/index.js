@@ -8,6 +8,7 @@
  *          + persetujuan MANUSIA untuk menaikkan mode / mutasi di mode ask (approval.js)
  *  Gate 5  Evidence: screenshot, actions.jsonl, run_results.json, mutation ledger (recorder.js)
  *  Gate 6  RBAC Session Reset          Gate 7  Kunci plan: hanya langkah plan yang disetujui (plan-lock.js)
+ *  Audit   Log berantai hash, nilai data (disamarkan/rujukan), respons mutasi + ID resource, data_inventory.json (audit.js)
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -23,6 +24,7 @@ import { ApprovalBroker, describeAction } from './approval.js';
 import { NetworkGuard } from './network-guard.js';
 import { loadApprovedPlan, PlanLock } from './plan-lock.js';
 import { RunRecorder, STATUSES, FAILURE_CATEGORIES } from './recorder.js';
+import { resolveRefs, resolveTarget, logValue, maskText as maskAudit, verifyChain } from './audit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WORKSPACE_ROOT = path.resolve(__dirname, '../../');
@@ -35,8 +37,54 @@ const netGuard = new NetworkGuard(credentialVault.readRawEnv());
 const recorder = new RunRecorder();
 const browserManager = new BrowserManager({ cdpPort: 9222 });
 // Setiap sesi terisolasi baru (per akun) langsung dipasangi network guard
-browserManager.onNewContext = (ctx) => netGuard.attach(ctx, () => mutationGuard.mode);
+browserManager.onNewContext = (ctx) => { netGuard.attach(ctx, () => mutationGuard.mode); hookContext(ctx); };
 let planLock = null;
+let runBase = new Date(); // tanggal acuan rujukan {{date:...}} (dicatat di run_meta.date_base)
+let lastActionT0 = 0;
+let lastTcId = null;
+
+// ---- Dialog browser & toast (fase 3) ----
+// beforeunload/alert -> diterima (meninggalkan form yang belum disimpan tidak memutasi data); confirm/prompt -> DITOLAK
+// (konfirmasi native bisa berarti "hapus?"), dicatat. Toast direkam lewat MutationObserver agar toast singkat tetap terbaca.
+const TOAST_SCRIPT = `(() => { if (window.__qaToastHook) return; window.__qaToastHook = true; window.__qaToasts = [];
+  const sel = '[role=alert],[role=status],.toast,[class*=toast],[class*=Toast],[class*=snackbar],.ant-message,[data-sonner-toast],[class*=notification]';
+  const grab = el => { const t = (el.innerText || '').trim(); if (t && t.length < 400 && !window.__qaToasts.some(x => x.text === t && Date.now() - x.t < 3000)) window.__qaToasts.push({ t: Date.now(), text: t }); if (window.__qaToasts.length > 200) window.__qaToasts.shift(); };
+  const scan = root => { try { if (root.matches && root.matches(sel)) grab(root); root.querySelectorAll && root.querySelectorAll(sel).forEach(grab); } catch (e) {} };
+  const start = () => { scan(document.body || document.documentElement); new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && scan(n)))).observe(document.documentElement, { childList: true, subtree: true }); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start(); })();`;
+function hookPage(p) {
+  if (!p || p.__qaHooked) return; p.__qaHooked = true;
+  p.on('dialog', async d => {
+    const type = d.type(); const accept = type === 'beforeunload' || type === 'alert';
+    recorder.action({ tool: 'dialog', type, message: maskAudit(d.message()).slice(0, 160), decision: accept ? 'accepted' : 'dismissed' });
+    try { accept ? await d.accept() : await d.dismiss(); } catch { /* */ }
+  });
+  p.evaluate(TOAST_SCRIPT).catch(() => {});
+}
+function hookContext(ctx) {
+  try { ctx.addInitScript(TOAST_SCRIPT).catch(() => {}); ctx.pages().forEach(hookPage); ctx.on('page', hookPage); } catch { /* */ }
+}
+async function toastsSince(page, t0) {
+  try { return (await page.evaluate(() => window.__qaToasts || [])).filter(x => x.t >= t0 - 250).map(x => maskAudit(x.text).slice(0, 200)); } catch { return []; }
+}
+const refCtx = () => ({ tag: mutationGuard.tag, env: credentialVault.readRawEnv(), base: runBase });
+/** Resolve rujukan ({{TAG}}, {{secret:..}}, {{date:..}}) di value/target/selector. Nilai rahasia tidak pernah dikembalikan ke AI. */
+function resolveArgs(args) {
+  const ctx = refCtx();
+  const v = resolveRefs(args.value, ctx);
+  const t = resolveTarget(args.target, ctx);
+  const sel = resolveRefs(args.selector, ctx);
+  return { value: v.value, target: t.target, selector: sel.value, secret: v.secret || t.secret || sel.secret, refs: [...v.refs, ...t.refs, ...sel.refs] };
+}
+/** Teks layar + nilai field yang terlihat (bukan password) — untuk verifikasi penerima & record. Tidak dikirim ke AI/log. */
+async function screenWithInputs(page) {
+  return page.evaluate(() => {
+    const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const vals = [...document.querySelectorAll('input:not([type=password]):not([type=hidden]),textarea,select')].filter(vis)
+      .map(el => (el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text || '' : el.value || '')).filter(Boolean);
+    return `${(document.body?.innerText || '').slice(0, 20000)}\n${vals.join('\n').slice(0, 5000)}`;
+  }).catch(() => '');
+}
 const approvedScopes = new Set(); // TC yang mutasinya disetujui user lewat pilihan "semua mutasi TC ini" (tanpa plan)
 
 const reloadPolicy = () => {
@@ -52,10 +100,7 @@ const ensureRun = (featureName) => {
   return rel(mutationGuard.ledgerFile);
 };
 const json = (obj, isError = false) => ({ ...(isError ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(obj, null, 2) }] });
-const withTag = v => (typeof v === 'string' ? v.replace(/\{\{TAG\}\}/g, mutationGuard.tag || '') : v);
-const maskText = s => String(s ?? '')
-  .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, m => `${m.slice(0, 2)}***@***`)
-  .replace(/(\+?62|0)8\d{6,}/g, m => `${m.slice(0, 4)}******`);
+const maskText = maskAudit;
 const urlInfo = (u) => { try { const x = new URL(u); return { path: x.pathname + (x.search ? '?…' : ''), host: x.hostname.length > 6 ? `${x.hostname.slice(0, 4)}***` : '***' }; } catch { return { path: String(u || '').slice(0, 60), host: null }; } };
 const needPage = () => {
   if (!browserManager.activePage || browserManager.activePage.isClosed()) throw new Error('Browser page belum aktif. Panggil qa_init_browser terlebih dahulu.');
@@ -67,7 +112,7 @@ const baseUrl = (env) => domainGuard.targetUrl || env.E2E_BASE_URL_STAGING || en
 async function elementInfo(locator) {
   try {
     return await locator.evaluate((el) => {
-      const txt = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
+      const txt = (el.innerText || (el.type === 'password' ? '' : el.value) || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim();
       const box = el.closest('tr,li,[role=row],[role=listitem],[role=dialog],dialog,.modal,[class*=modal],[class*=drawer],article,form');
       const a = el.closest('a[href]'); const href = a ? a.getAttribute('href') || '' : '';
       const icon = el.querySelector('svg[data-icon],svg[aria-label],i[class],[class*=icon]');
@@ -142,7 +187,7 @@ async function obtainApproval({ tcId, stepId, action, guard, el, page, value, de
   const untaggedOk = guard.untagged && (!planLock || (declared && declared.allowUntagged));
   const options = guard.untagged ? (untaggedOk ? ['approve_untagged', 'reject', 'stop'] : ['reject', 'stop']) : (planLock ? ['approve', 'reject', 'stop'] : ['approve', 'approve_scope', 'reject', 'stop']);
   const dec = await broker.request({ kind: 'action', title: `Persetujuan mutasi — ${tcId || 'tanpa TC'}`, options,
-    lines: describeAction({ tcId, step: stepId, action, category: guard.category, elementText: el.text || el.hint, contextText: el.ctx, url: page.url(), tag: mutationGuard.tag, untagged: guard.untagged, value }) });
+    lines: describeAction({ tcId, step: stepId, action, category: guard.category, elementText: el.editable ? (el.placeholder || el.hint) : (el.text || el.hint), contextText: el.ctx, url: page.url(), tag: mutationGuard.tag, untagged: guard.untagged, value }) });
   if (dec.decision === 'approve_scope' && tcId) approvedScopes.add(tcId);
   return dec;
 }
@@ -195,7 +240,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     { name: 'qa_read_text', description: 'Membaca teks elemen/halaman (disamarkan) untuk dibandingkan dengan expected.', inputSchema: { type: 'object', properties: { selector: { type: 'string' }, target: TARGET_SCHEMA, maxChars: { type: 'number', default: 2000 } } } },
     {
       name: 'qa_execute_action',
-      description: 'Gate 4/7: Aksi UI dengan guard mutasi (teks/ikon/konteks baris + network guard) dan kunci plan. Mode ask/plan: mutasi menunggu persetujuan user. Elemen ambigu tidak ditebak (AMBIGUOUS). Gunakan {{TAG}} di value untuk data uji. Respons memuat sinyal console error & request gagal selama aksi.',
+      description: 'Gate 4/7: Aksi UI dengan guard mutasi (teks/ikon/konteks baris + network guard) dan kunci plan. Saat plan terkunci: target dan value wajib SAMA dengan plan (bentuk mentah, termasuk rujukan {{TAG}} / {{secret:KEY}} / {{date:+35d|id-long}} — guard yang me-resolve, nilai rahasia tidak pernah tampil); selector boleh di parameter selector atau target.selector. Elemen ambigu tidak ditebak (AMBIGUOUS). Respons memuat request mutasi (status + ID resource), toast, console error & request gagal selama aksi.',
       inputSchema: { type: 'object', properties: {
         action: { type: 'string', enum: ['click', 'dblclick', 'fill', 'select', 'check', 'uncheck', 'press', 'keyboard', 'upload', 'hover', 'reload', 'scroll', 'wait_for_selector'] },
         selector: { type: 'string', description: 'Selector CSS/Playwright (role=button[name="Simpan"], text=..., [data-testid=...])' },
@@ -207,9 +252,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'qa_assert_element',
-      description: 'Gate 5: Verifikasi UI terstruktur (PASSED/FAILED + nilai aktual; tidak melempar error). Tipe: visible, hidden/not_visible, contains_text, text_visible (teks di mana saja), text_not_visible, value_equals, attribute_equals (attribute=nama), count_equals, enabled, disabled, url_contains. Screenshot otomatis saat FAILED bila tcId diisi.',
+      description: 'Gate 5: Verifikasi UI terstruktur (PASSED/FAILED + nilai aktual; tidak melempar error). Tipe: visible, hidden/not_visible, contains_text, text_visible (teks di mana saja), text_not_visible, value_equals, attribute_equals (attribute=nama), count_equals, enabled, disabled, url_contains, toast_seen (toast sejak aksi terakhir, walau sudah hilang). expectedValue/target boleh memuat {{TAG}}, {{secret:KEY}}, {{date:..}}. Screenshot otomatis saat FAILED bila tcId diisi; isi tcId+stepId agar tercatat apakah assertion tertulis di plan.',
       inputSchema: { type: 'object', properties: {
-        assertionType: { type: 'string', enum: ['visible', 'hidden', 'not_visible', 'contains_text', 'text_visible', 'text_not_visible', 'value_equals', 'attribute_equals', 'count_equals', 'enabled', 'disabled', 'url_contains'] },
+        assertionType: { type: 'string', enum: ['visible', 'hidden', 'not_visible', 'contains_text', 'text_visible', 'text_not_visible', 'value_equals', 'attribute_equals', 'count_equals', 'enabled', 'disabled', 'url_contains', 'toast_seen'] },
         selector: { type: 'string' }, target: TARGET_SCHEMA, expectedValue: { type: 'string' }, attribute: { type: 'string' },
         timeoutMs: { type: 'number', default: 5000 }, tcId: { type: 'string' }, stepId: { type: 'string' } }, required: ['assertionType'] },
     },
@@ -233,6 +278,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: { type: 'object', properties: { planPath: { type: 'string' }, featureName: { type: 'string' } }, required: ['planPath'] },
     },
     { name: 'qa_plan_status', description: 'Gate 7: Kepatuhan plan sejauh ini (langkah direncanakan/dijalankan/diblokir/pelanggaran).', inputSchema: { type: 'object', properties: {} } },
+    {
+      name: 'qa_probe_targets',
+      description: 'Readiness (read-only): cek banyak target sekaligus di halaman aktif — jumlah elemen cocok & terlihat per target, tanpa klik. Untuk membuka modal/form di balik tombol "Buat…" saat safe mode pakai qa_execute_action mutationType "navigation" (network guard membatalkan request mutasi). Hasil ditulis ke probe_results.json (bahan qa_selectors.py harvest-probe).',
+      inputSchema: { type: 'object', properties: { page: { type: 'string', description: 'Label halaman/kunci registry (mis. form_page)' },
+        targets: { type: 'array', items: { type: 'object', properties: { key: { type: 'string' }, selector: { type: 'string' }, target: TARGET_SCHEMA } } } }, required: ['targets'] },
+    },
     { name: 'qa_reset_session', description: 'Gate 6: Buang sesi aktif dan buka sesi terisolasi kosong baru (mode, TAG, dan kunci plan dipertahankan). Berganti role cukup qa_login_role (sesi terpisah per akun).', inputSchema: { type: 'object', properties: {} } },
     { name: 'qa_close_browser', description: 'Post-flight: tulis plan_conformance.json, network_signals.json, ringkasan ledger; reset izin mutasi ke safe; tutup semua sesi terisolasi milik server (login tidak tertinggal); Chrome ditutup bila diluncurkan server ini atau sudah idle — tab lain yang berisi halaman (aplikasi/run lain) tidak disentuh.', inputSchema: { type: 'object', properties: {} } },
   ],
@@ -334,9 +385,19 @@ H.qa_login_role = async (args) => {
   try { await page.waitForSelector(uSel, { timeout: 10000 }); }
   catch { return json({ status: 'LOGIN_FAILED', verified: true, sessionKey, reason: 'Form login tidak muncul di sesi baru (sesi selalu kosong): aplikasi login otomatis atau form berbeda — akun yang aktif tidak bisa dipastikan. Isi usernameSelector bila form berbeda; TC terkait BLOCKED.', ...urlInfo(page.url()) }); }
   netGuard.allowWindow(15000, 'login');
-  await page.locator(uSel).first().fill(creds.username);
-  await page.locator(pSel).first().fill(creds.password);
-  await page.locator(sSel).first().click();
+  // Form login SPA bisa di-render ulang (hydration) setelah field pertama diisi → isian hilang.
+  // Tunggu halaman tenang, isi, lalu verifikasi nilai; isi ulang bila hilang (maks 3x).
+  await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+  for (let i = 0; i < 3; i++) {
+    await page.locator(uSel).first().fill(creds.username);
+    await page.locator(pSel).first().fill(creds.password);
+    await page.waitForTimeout(300);
+    const uOk = (await page.locator(uSel).first().inputValue().catch(() => '')) === creds.username;
+    const pOk = (await page.locator(pSel).first().inputValue().catch(() => '')) === creds.password;
+    if (uOk && pOk) break;
+    await page.waitForTimeout(700);
+  }
+  await page.locator(sSel).first().click({ timeout: 10000 });
   await page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});
   let ok = false; const deadline = Date.now() + 12000;
   while (Date.now() < deadline) {
@@ -366,6 +427,7 @@ H.qa_navigate = async (args) => {
   }
   const dg = domainGuard.check(url);
   if (!dg.ok) { recorder.action({ tool: 'navigate', tcId, stepId, status: 'DOMAIN_GUARD_REJECT' }); return json({ status: 'DOMAIN_GUARD_REJECT', target: urlInfo(url), reason: dg.reason }); }
+  mutationGuard.clearRecentContext(); if (tcId) lastTcId = tcId;
   const t0 = Date.now();
   let error = null;
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(e => { error = e.message.split('\n')[0]; });
@@ -394,7 +456,7 @@ H.qa_snapshot = async ({ scopeSelector, maxItems = 80, includeText = true } = {}
       const tag = el.tagName.toLowerCase();
       const lbl = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
       items.push({ ref, role: el.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'select' ? 'combobox' : tag === 'input' ? (el.type === 'checkbox' ? 'checkbox' : el.type === 'radio' ? 'radio' : 'textbox') : tag),
-        name: (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || (lbl && lbl.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80),
+        name: (el.getAttribute('aria-label') || el.innerText || (el.type === 'password' ? '' : el.value) || el.getAttribute('title') || (lbl && lbl.innerText) || '').trim().replace(/\s+/g, ' ').slice(0, 80),
         placeholder: el.getAttribute('placeholder') || undefined, testId: el.getAttribute('data-testid') || el.getAttribute('data-test-id') || undefined,
         type: tag === 'input' ? el.type : undefined, inRow: Boolean(el.closest('tr,[role=row],li,[role=listitem]')) || undefined,
         disabled: el.disabled || el.getAttribute('aria-disabled') === 'true' || undefined, checked: (el.type === 'checkbox' || el.getAttribute('role') === 'switch') ? Boolean(el.checked ?? el.getAttribute('aria-checked') === 'true') : undefined });
@@ -416,7 +478,8 @@ H.qa_read_text = async (args) => {
   if (!args.selector && !args.target) return json({ status: 'OK', text: maskText(((await page.locator('body').innerText().catch(() => '')) || '').slice(0, max)) });
   const r = await resolveOne(page, args, 5000);
   if (!r.ok) return json({ status: r.status, reason: r.reason, candidates: r.candidates });
-  return json({ status: 'OK', text: maskText(((await r.locator.innerText().catch(() => '')) || (await r.locator.inputValue().catch(() => '')) || '').slice(0, max)) });
+  const isPwd = (await r.locator.getAttribute('type').catch(() => null)) === 'password';
+  return json({ status: 'OK', text: isPwd ? '[password tersembunyi]' : maskText(((await r.locator.innerText().catch(() => '')) || (await r.locator.inputValue().catch(() => '')) || '').slice(0, max)) });
 };
 
 H.qa_execute_action = async (args) => {
@@ -424,51 +487,64 @@ H.qa_execute_action = async (args) => {
   const page = needPage();
   const { action, isMutation = false, tcId } = args;
   const stepId = args.stepId || args.step;
-  const value = withTag(args.value);
+  let R;
+  try { R = resolveArgs(args); }
+  catch (e) { recorder.action({ tool: 'action', action, tcId, stepId, status: 'FAILED', reason: e.message }); return json({ status: 'FAILED', action, reason: e.message }); }
+  const value = R.value;
+  const rArgs = { ...args, value, target: R.target, selector: R.selector };
+  const logVal = logValue(args.value, value);
   const noTarget = ['keyboard', 'reload', 'scroll'].includes(action) && !args.selector && !args.target;
-  const t0 = Date.now();
+  const t0 = Date.now(); lastActionT0 = t0;
   let locator = null; let el = {};
   if (!noTarget) {
-    const r = await resolveOne(page, args, action === 'wait_for_selector' ? 10000 : 8000);
+    const r = await resolveOne(page, rArgs, action === 'wait_for_selector' ? 10000 : 8000);
     if (!r.ok) {
       const ev = await snap(tcId, stepId, r.status === 'AMBIGUOUS' ? 'ambiguous' : 'not_found');
-      recorder.action({ tool: 'action', action, tcId, stepId, status: r.status, reason: r.reason });
+      recorder.action({ tool: 'action', action, tcId, stepId, target: args.target, selector: args.selector, value: logVal, status: r.status, reason: r.reason });
       return json({ status: r.status, action, reason: r.reason, candidates: r.candidates, evidence: ev, ...urlInfo(page.url()) });
     }
     locator = r.locator; el = await elementInfo(locator);
   }
 
-  // Kunci plan: dicek sebelum apa pun dijalankan
-  const screenText = ['click', 'dblclick', 'press', 'check', 'uncheck'].includes(action) ? await page.evaluate(() => (document.body?.innerText || '').slice(0, 20000)).catch(() => '') : '';
+  // Label elemen untuk log: field isian -> placeholder/hint (nilai field bisa data rahasia, tidak dilog)
+  const elLabel = maskText(((['fill', 'select', 'upload'].includes(action) || el.editable) ? (el.placeholder || el.hint || '') : (el.text || el.hint || '')) || R.selector || '').slice(0, 80);
+  if (tcId && tcId !== lastTcId) { mutationGuard.clearRecentContext(); lastTcId = tcId; }
+  // Kunci plan: dicek sebelum apa pun dijalankan (bentuk MENTAH target/value dibandingkan dengan plan)
+  const screenText = ['click', 'dblclick', 'press', 'check', 'uncheck', 'select'].includes(action) ? await screenWithInputs(page) : '';
   let planCheck = null;
   if (planLock) {
     const probe = new mutationGuard.constructor(mutationGuard.env); // klasifikasi saja (mode safe tetap mengembalikan kategori), tanpa efek ke state guard
-    const detected = probe.evaluateAction(action, args.selector || '', value, isMutation, el, { mutationType: args.mutationType, screenText }).category || null;
-    planCheck = planLock.check({ tcId, stepId, action, el, selector: args.selector, target: args.target, detectedCategory: detected });
+    const detected = probe.evaluateAction(action, R.selector || '', value, isMutation, el, { mutationType: args.mutationType, screenText }).category || null;
+    planCheck = planLock.check({ tcId, stepId, action, el, selector: args.selector, target: args.target, value: args.value, detectedCategory: detected });
     if (!planCheck.ok) {
       ensureRun();
       const ev = await snap(tcId, stepId, 'plan_violation');
-      mutationGuard.record({ status: 'PLAN_VIOLATION', category: 'plan', action, target: maskText(el.text || args.selector || '').slice(0, 80), tcId, step: stepId, reason: planCheck.reason, evidence: ev });
-      recorder.action({ tool: 'action', action, tcId, stepId, status: 'PLAN_VIOLATION', reason: planCheck.reason });
+      mutationGuard.record({ status: 'PLAN_VIOLATION', category: 'plan', action, target: elLabel, value: logVal, tcId, step: stepId, reason: planCheck.reason, evidence: ev });
+      recorder.action({ tool: 'action', action, tcId, stepId, target: args.target, selector: args.selector, value: logVal, status: 'PLAN_VIOLATION', reason: planCheck.reason });
       return json({ ...planCheck, actionBlocked: true, evidence: ev });
     }
+    for (const w of planCheck.warnings || []) { ensureRun(); mutationGuard.record({ status: 'WARNING', category: 'plan', code: w.code, tcId, step: stepId, reason: w.reason }); }
   }
   const declared = planCheck && planCheck.step && planCheck.step.mutation ? planCheck.step.mutation : null;
   const declaredMut = declared && declared.category !== 'navigation' ? declared : null;
+  let record = null;
+  if (declaredMut && declaredMut.record) { try { record = resolveRefs(declaredMut.record, refCtx()).value; } catch (e) { return json({ status: 'FAILED', action, reason: `Record plan tidak bisa diresolve: ${e.message}` }); } }
   const preApproval = (planLock && declaredMut && planLock.mode !== 'ask') ? { granted: true, allowUntagged: Boolean(declaredMut.allowUntagged), channel: 'plan-approval' } : null;
-  const evalOpts = { mutationType: declared ? declared.category : args.mutationType, screenText, approval: preApproval,
+  const undeclared = Boolean(planCheck && planCheck.undeclaredDetected);
+  const evalOpts = { mutationType: declared ? declared.category : args.mutationType, screenText, approval: preApproval, record,
     allowNavigationOverride: Boolean(declared && declared.category === 'navigation') || (!planLock && netGuard.mode === 'enforce') };
   const explicit = isMutation || Boolean(declaredMut);
-  let guard = mutationGuard.evaluateAction(action, args.selector || '', value, explicit, el, evalOpts);
-  const navClaim = args.mutationType === 'navigation' && !declared && !guard.destructive;
+  // Plan sebagai kontrak: kategori yang hanya terbaca dari teks tetapi tidak dideklarasikan -> bukan mutasi; request mutasi dibatalkan.
+  let guard = undeclared ? { blocked: false, destructive: false } : mutationGuard.evaluateAction(action, R.selector || '', value, explicit, el, evalOpts);
+  const navClaim = undeclared || (args.mutationType === 'navigation' && !declared && !guard.destructive);
 
   // Persetujuan manusia (mode ask, termasuk plan mode ask)
   let decision = preApproval ? { approved: true, decision: 'plan', channel: 'plan-approval' } : null;
   if (guard.approvalRequired) {
-    decision = await obtainApproval({ tcId, stepId, action, guard, el, page, value, declared: declaredMut });
+    decision = await obtainApproval({ tcId, stepId, action, guard, el, page, value: R.secret ? '[data rahasia]' : value, declared: declaredMut });
     ensureRun();
-    mutationGuard.record({ status: decision.approved ? 'APPROVED' : 'REJECTED', category: guard.category, target: maskText(el.text || el.hint || args.selector || '').slice(0, 80), tcId, step: stepId, decision: decision.decision, channel: decision.channel, reason: decision.reason });
-    if (decision.approved) guard = mutationGuard.evaluateAction(action, args.selector || '', value, explicit, el, { ...evalOpts, approval: { granted: true, allowUntagged: Boolean(decision.allowUntagged), channel: decision.channel } });
+    mutationGuard.record({ status: decision.approved ? 'APPROVED' : 'REJECTED', category: guard.category, target: elLabel, tcId, step: stepId, decision: decision.decision, channel: decision.channel, reason: decision.reason });
+    if (decision.approved) guard = mutationGuard.evaluateAction(action, R.selector || '', value, explicit, el, { ...evalOpts, approval: { granted: true, allowUntagged: Boolean(decision.allowUntagged), channel: decision.channel } });
     else guard = { ...guard, blocked: true, status: decision.decision === 'stop' ? 'STOPPED_BY_USER' : 'PARTIAL TEST WITH REASON', reason: decision.decision === 'stop' ? 'User menghentikan run di dialog persetujuan.' : `Mutasi tidak disetujui user (${decision.reason || decision.decision}).` };
   }
   const pageDomain = domainGuard.check(page.url());
@@ -476,15 +552,15 @@ H.qa_execute_action = async (args) => {
   if (guard.category || planLock) ensureRun();
   if (guard.blocked) {
     const ev = await snap(tcId, stepId, 'partial_mutation');
-    mutationGuard.record({ status: 'BLOCKED', category: guard.category, keyword: guard.keyword, action, target: maskText(el.text || args.selector || '').slice(0, 80), tcId, step: stepId, url: urlInfo(page.url()).path, reason: guard.reason });
+    mutationGuard.record({ status: 'BLOCKED', category: guard.category, keyword: guard.keyword, action, target: elLabel, value: logVal, tcId, step: stepId, url: urlInfo(page.url()).path, reason: guard.reason });
     if (planLock) planLock.mark(tcId, stepId, 'blocked');
-    recorder.action({ tool: 'action', action, tcId, stepId, status: guard.status, category: guard.category, reason: guard.reason });
+    recorder.action({ tool: 'action', action, tcId, stepId, target: args.target, selector: args.selector, value: logVal, status: guard.status, category: guard.category, reason: guard.reason });
     return json({ status: guard.status, actionBlocked: true, category: guard.category, reason: guard.reason, evidence: ev });
   }
 
   // Jendela network guard
   if (guard.destructive) netGuard.allowWindow(undefined, `${tcId || '-'}:${stepId || '-'} ${guard.category}`);
-  else if (navClaim) netGuard.strictWindow(6000, `${tcId || '-'}:${stepId || '-'} diklaim navigation`);
+  else if (navClaim) netGuard.strictWindow(6000, `${tcId || '-'}:${stepId || '-'} ${undeclared ? 'tidak dideklarasikan sebagai mutasi di plan' : 'diklaim navigation'}`);
   else netGuard.closeWindows();
 
   let error = null;
@@ -510,14 +586,19 @@ H.qa_execute_action = async (args) => {
       }
       default: throw new Error(`Aksi tidak dikenali: ${action}`);
     }
-  } catch (e) { error = e.message.split('\n')[0]; }
+  } catch (e) { error = maskText(e.message.split('\n')[0]); }
   await page.waitForLoadState('domcontentloaded', { timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(600);
 
-  if (guard.destructive && !error) mutationGuard.record({ status: 'EXECUTED', category: guard.category, keyword: guard.keyword, action, target: maskText(el.text || el.hint || args.selector || '').slice(0, 80), tcId, step: stepId, url: urlInfo(page.url()).path, recipient: guard.recipient, tagEvidence: guard.tagEvidence, approved: guard.approved });
   const signals = netGuard.signals(t0);
-  const navViolations = navClaim ? signals.networkGuard.filter(e => e.decision === 'BLOCKED') : [];
-  if (navViolations.length) mutationGuard.record({ status: 'NAV_CLAIM_VIOLATION', category: 'network', tcId, step: stepId, reason: `Aksi diklaim navigation tetapi mengirim request mutasi (${navViolations.map(e => `${e.method} ${e.path}`).join(', ')}) — dibatalkan network guard.` });
+  const requests = (signals.mutationResponses || []).map(m => ({ method: m.method, path: m.path, status: m.status, resourceId: m.resourceId }));
+  if (guard.destructive && !error) {
+    mutationGuard.record({ status: 'EXECUTED', category: guard.category, keyword: guard.keyword, action, target: elLabel, value: logVal, record: record ? logValue(declaredMut.record, record) : undefined, tcId, step: stepId, url: urlInfo(page.url()).path, recipient: guard.recipient, tagEvidence: guard.tagEvidence, approved: guard.approved, requests });
+    inventoryOnMutation({ tcId, stepId, category: guard.category, declared: declaredMut, record, logVal, requests });
+  }
+  const blockedReqs = signals.networkGuard.filter(e => e.decision === 'BLOCKED');
+  const navViolations = navClaim ? blockedReqs : [];
+  if (navViolations.length) mutationGuard.record({ status: undeclared ? 'UNDECLARED_MUTATION_BLOCKED' : 'NAV_CLAIM_VIOLATION', category: 'network', tcId, step: stepId, reason: `${undeclared ? 'Aksi tidak dideklarasikan sebagai mutasi di plan' : 'Aksi diklaim navigation'} tetapi mengirim request mutasi (${navViolations.map(e => `${e.method} ${e.path}`).join(', ')}) — dibatalkan network guard.` });
 
   // Pasca-aksi: keluar staging -> paksa safe
   const after = domainGuard.check(page.url());
@@ -531,25 +612,63 @@ H.qa_execute_action = async (args) => {
   let evidence = null;
   if (error) evidence = await snap(tcId, stepId, 'action_error');
   if (planLock) planLock.mark(tcId, stepId, error ? 'blocked' : 'executed');
-  recorder.action({ tool: 'action', action, tcId, stepId, element: maskText((el.text || el.hint || args.selector || '').slice(0, 80)), mutation: guard.destructive ? guard.category : undefined, approved: decision ? decision.decision : undefined, status: error ? 'FAILED' : 'DONE', error });
+  const toasts = await toastsSince(page, t0);
+  recorder.action({ tool: 'action', action, tcId, stepId, element: elLabel, target: args.target, selector: args.selector, value: logVal,
+    mutation: guard.destructive ? guard.category : undefined, record: record ? logValue(declaredMut.record, record) : undefined, approved: decision ? decision.decision : undefined,
+    planWarnings: planCheck && planCheck.warnings && planCheck.warnings.length ? planCheck.warnings.map(w => w.code) : undefined, requests: requests.length ? requests : undefined,
+    toasts: toasts.length ? toasts : undefined, status: error ? 'FAILED' : 'DONE', error });
   return json({
     status: error ? 'FAILED' : (domainViolation ? 'DONE_WITH_DOMAIN_WARNING' : 'DONE'), action, executed: !error, error, evidence,
-    mutation: guard.destructive ? { category: guard.category, mode: guard.mode, tag: guard.tag, approved: guard.approved } : undefined,
-    networkGuardBlocked: signals.networkGuard.filter(e => e.decision === 'BLOCKED').map(e => `${e.method} ${e.path}`),
-    navClaimViolation: navViolations.length ? 'Request mutasi dibatalkan: aksi bukan navigasi murni. Tandai sebagai mutasi atau deklarasikan di plan.' : undefined,
+    mutation: guard.destructive ? { category: guard.category, mode: guard.mode, tag: guard.tag, approved: guard.approved, record: record ? logValue(declaredMut.record, record) : undefined } : undefined,
+    planWarnings: planCheck && planCheck.warnings && planCheck.warnings.length ? planCheck.warnings : undefined,
+    networkGuardBlocked: blockedReqs.map(e => `${e.method} ${e.path}`),
+    navClaimViolation: navViolations.length ? (undeclared ? 'Request mutasi dibatalkan: langkah ini tidak dideklarasikan sebagai mutasi di plan.' : 'Request mutasi dibatalkan: aksi bukan navigasi murni. Tandai sebagai mutasi atau deklarasikan di plan.') : undefined,
+    mutationRequests: requests.length ? requests.map(q => `${q.method} ${q.path} -> ${q.status}${q.resourceId ? ` (id ${q.resourceId})` : ''}`) : undefined,
+    toasts: toasts.length ? toasts : undefined,
     failedResponses: signals.failedResponses.map(f => `${f.method} ${f.path} -> ${f.status}`).slice(0, 8), consoleErrors: signals.consoleErrors.map(c => maskText(c.text).slice(0, 160)).slice(0, 5),
     domainViolation, ...urlInfo(page.url()),
   });
 };
 
-H.qa_assert_element = async (args) => {
+/** Inventaris data (data_inventory.json): satu item per record/langkah yang dibuat/diubah/dihapus/terkirim + status teardown. */
+function inventoryOnMutation({ tcId, stepId, category, declared, record, logVal, requests }) {
+  const c = planLock ? planLock.cases.get(tcId) : null;
+  const recLog = record ? logValue(declared && declared.record, record) : null;
+  const key = recLog || `${tcId}/${stepId}`;
+  const now = new Date().toISOString();
+  const ids = requests.map(r => r.resourceId).filter(Boolean);
+  const isTeardown = c && c.kind === 'teardown';
+  const patch = { history: [{ t: now, tcId, step: stepId, category, requests: requests.map(r => `${r.method} ${r.path} -> ${r.status}`) }] };
+  if (isTeardown) patch.teardown = (declared && declared.teardown) || (category === 'delete' ? 'dihapus' : category === 'state_change' ? 'nonaktif' : 'dijalankan');
+  else {
+    Object.assign(patch, { record: recLog || undefined, tcId, step: stepId, category, value: logVal, tag: mutationGuard.tag, created_at: now });
+    if (declared && declared.lifecycle) patch.lifecycle = declared.lifecycle;
+    if (declared && declared.keep) patch.teardown = 'keep';
+  }
+  if (ids.length) patch.resource_ids = ids;
+  recorder.inventoryUpsert(key, patch);
+}
+
+H.qa_assert_element = async (rawArgs) => {
   const page = needPage();
-  const { assertionType, expectedValue = '', attribute, timeoutMs = 5000, tcId } = args;
-  const stepId = args.stepId;
+  const { assertionType, attribute, timeoutMs = 5000, tcId } = rawArgs;
+  const stepId = rawArgs.stepId;
+  let R;
+  try { R = resolveArgs({ value: rawArgs.expectedValue ?? '', target: rawArgs.target, selector: rawArgs.selector }); }
+  catch (e) { return json({ status: 'FAILED', assertionType, reason: e.message }); }
+  const args = { ...rawArgs, target: R.target, selector: R.selector };
+  const expectedValue = R.value ?? '';
+  const expLog = R.secret ? String(rawArgs.expectedValue) : maskText(expectedValue).slice(0, 80);
   let passed = false; let actual = null; let reason;
   const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim();
   try {
     if (assertionType === 'url_contains') { actual = urlInfo(page.url()).path; passed = page.url().includes(expectedValue); }
+    else if (assertionType === 'toast_seen') {
+      // Toast singkat direkam sejak aksi terakhir (MutationObserver) — tidak bergantung pada toast masih tampil saat assert.
+      const deadline = Date.now() + timeoutMs; let seen = [];
+      while (Date.now() < deadline) { seen = await toastsSince(page, lastActionT0 || 0); if (seen.some(x => x.toLowerCase().includes(String(expectedValue).toLowerCase()))) break; await page.waitForTimeout(250); }
+      passed = seen.some(x => x.toLowerCase().includes(String(expectedValue).toLowerCase())); actual = seen.length ? seen.slice(-3).join(' | ') : 'tidak ada toast sejak aksi terakhir';
+    }
     else if (assertionType === 'text_visible' || assertionType === 'text_not_visible') {
       const loc = page.getByText(expectedValue, { exact: false });
       if (assertionType === 'text_visible') { passed = await loc.first().waitFor({ state: 'visible', timeout: timeoutMs }).then(() => true).catch(() => false); actual = passed ? 'tampil' : 'tidak tampil'; }
@@ -564,7 +683,7 @@ H.qa_assert_element = async (args) => {
         const ok = await loc.first().waitFor({ state: 'attached', timeout: timeoutMs }).then(() => true).catch(() => false);
         if (!ok) { actual = 'elemen tidak ditemukan'; passed = false; }
         else if (assertionType === 'contains_text') { actual = norm((await loc.first().innerText().catch(() => '')) || (await loc.first().textContent())); passed = actual.toLowerCase().includes(norm(expectedValue).toLowerCase()); }
-        else if (assertionType === 'value_equals') { actual = await loc.first().inputValue().catch(() => null); passed = actual === expectedValue; }
+        else if (assertionType === 'value_equals') { actual = await loc.first().inputValue().catch(() => null); passed = actual === expectedValue; if ((await loc.first().getAttribute('type').catch(() => null)) === 'password') actual = actual ? '[password tersembunyi]' : ''; }
         else if (assertionType === 'attribute_equals') { if (!attribute) throw new Error('attribute wajib untuk attribute_equals'); actual = await loc.first().getAttribute(attribute); passed = actual === expectedValue; }
         else if (assertionType === 'enabled') { passed = await loc.first().isEnabled(); actual = passed ? 'enabled' : 'disabled'; }
         else if (assertionType === 'disabled') { passed = await loc.first().isDisabled(); actual = passed ? 'disabled' : 'enabled'; }
@@ -573,8 +692,14 @@ H.qa_assert_element = async (args) => {
     }
   } catch (e) { passed = false; reason = e.message.split('\n')[0]; }
   const evidence = !passed ? await snap(tcId, stepId, 'assert_failed') : null;
-  recorder.action({ tool: 'assert', assertionType, tcId, stepId, expected: maskText(expectedValue).slice(0, 80), actual: maskText(actual).slice(0, 120), status: passed ? 'PASSED' : 'FAILED', reason });
-  return json({ status: passed ? 'PASSED' : 'FAILED', assertionType, expectedValue: maskText(expectedValue), actualValue: maskText(actual), reason, evidence });
+  // Assertion = bacaan, bukan mutasi: tidak diblokir, tetapi dicatat apakah tertulis di plan (check langkah itu).
+  let inPlan;
+  if (planLock && tcId && stepId) {
+    const st = (planLock.cases.get(tcId)?.steps || []).find(x => x.id === stepId);
+    inPlan = Boolean(st && (st.check || []).some(c => c.assert === assertionType && String(c.expected ?? '') === String(rawArgs.expectedValue ?? '')));
+  }
+  recorder.action({ tool: 'assert', assertionType, tcId, stepId, expected: expLog, target: rawArgs.target, selector: rawArgs.selector, actual: maskText(actual).slice(0, 120), inPlan, status: passed ? 'PASSED' : 'FAILED', reason });
+  return json({ status: passed ? 'PASSED' : 'FAILED', assertionType, expectedValue: expLog, actualValue: maskText(actual), inPlan, reason, evidence });
 };
 
 H.qa_capture_evidence = async ({ featureName, tcId, stepName, status, fullPage = false }) => {
@@ -610,17 +735,52 @@ H.qa_load_plan = async ({ planPath, featureName }) => {
   if ((r.plan.platform || 'web') !== 'web') return json({ status: 'PLAN_REJECTED', reason: `Plan untuk platform ${r.plan.platform}, bukan web.` }, true);
   const lg = [...browserManager.sessions.values()].find(v => v.loggedIn);
   if (lg && lg.role !== String(r.plan.role || '').toLowerCase()) return json({ status: 'PLAN_REJECTED', reason: `Run ini sudah login sebagai ${lg.role}; plan untuk role ${r.plan.role}. 1 run = 1 role.` }, true);
-  try { mutationGuard.setMode(r.plan.mode, { actor: `plan-approval:${r.approval.approved_by}` }); }
+  // Pilihan user di dialog persetujuan: Dibatasi = hanya-baca; eksternal tidak dicentang = tanpa kirim; finansial = centang terpisah.
+  const ap = r.approval;
+  let effMode = ap.restricted ? 'safe' : r.plan.mode;
+  if (effMode === 'full_external' && ap.allow_external === false) effMode = 'full';
+  try { mutationGuard.setMode(effMode, { actor: `plan-approval:${ap.approved_by}` }); }
   catch (e) { return json({ status: 'PLAN_REJECTED', reason: e.message }, true); }
+  mutationGuard.setFinancialApproval(!ap.restricted && ap.allow_financial === true);
   planLock = new PlanLock(r);
+  runBase = new Date();
+  // Record yang boleh diubah/dihapus = yang disebut plan (resolve {{TAG}}/{{secret:}}/{{date:}}).
+  let records = [];
+  try { records = planLock.records().map(x => resolveRefs(x, refCtx()).value); } catch (e) { planLock = null; return json({ status: 'PLAN_REJECTED', reason: `Record plan tidak bisa diresolve: ${e.message}` }, true); }
+  mutationGuard.setPlanRecords(records);
   ensureRun(featureName || r.plan.feature);
-  mutationGuard.record({ status: 'PLAN_LOADED', category: 'plan', target: path.basename(r.file), reason: `sha ${r.sha.slice(0, 12)} disetujui ${r.approval.approved_by} via ${r.approval.channel}` });
-  recorder.meta({ plan: rel(r.file), plan_sha256: r.sha, plan_approved_by: r.approval.approved_by, plan_approved_at: r.approval.approved_at, plan_channel: r.approval.channel, mutation_mode: r.plan.mode, approval_granularity: r.plan.approval_granularity });
+  mutationGuard.record({ status: 'PLAN_LOADED', category: 'plan', target: path.basename(r.file), reason: `sha ${r.sha.slice(0, 12)} disetujui ${ap.approved_by} via ${ap.channel}${ap.restricted ? ' (DIBATASI: hanya-baca)' : ''}` });
+  recorder.meta({ plan: rel(r.file), plan_sha256: r.sha, plan_approved_by: ap.approved_by, plan_approved_at: ap.approved_at, plan_channel: ap.channel, plan_alias: ap.alias || null,
+    mutation_mode: effMode, plan_mode: r.plan.mode, restricted: Boolean(ap.restricted), allow_financial: Boolean(ap.allow_financial), allow_external: ap.allow_external !== false,
+    approval_granularity: r.plan.approval_granularity, data_tag: mutationGuard.tag, date_base: runBase.toISOString().slice(0, 10), plan_records: records.length });
   recorder.write('plan_snapshot.json', r.plan);
+  const { hmac, ...apPublic } = ap; // eslint-disable-line no-unused-vars
+  recorder.write('approval.json', { ...apPublic, verified: true, verified_at: new Date().toISOString(), effective_mode: effMode, data_tag: mutationGuard.tag });
   const cases = [...planLock.cases.values()];
-  return json({ status: 'PLAN_LOCKED', plan: rel(r.file), sha256: r.sha, approvedBy: r.approval.approved_by, approvedAt: r.approval.approved_at, expiresAt: r.approval.expires_at,
-    mode: r.plan.mode, granularity: r.plan.approval_granularity, testcases: cases.filter(c => c.kind === 'tc').map(c => c.id), teardown: cases.filter(c => c.kind === 'teardown').map(c => c.id), charters: cases.filter(c => c.kind === 'charter').map(c => c.id),
-    mutationPolicy: mutationGuard.summary(), notice: 'Sejak sekarang setiap qa_execute_action/qa_navigate wajib menyebut tcId + stepId dari plan. Aksi di luar plan = PLAN_VIOLATION.' });
+  return json({ status: 'PLAN_LOCKED', plan: rel(r.file), sha256: r.sha, approvedBy: ap.approved_by, approvedAt: ap.approved_at, expiresAt: ap.expires_at, alias: ap.alias || null,
+    mode: effMode, restricted: Boolean(ap.restricted), granularity: r.plan.approval_granularity, testcases: cases.filter(c => c.kind === 'tc').map(c => c.id), setup: cases.filter(c => c.kind === 'setup').map(c => c.id),
+    teardown: cases.filter(c => c.kind === 'teardown').map(c => c.id), charters: cases.filter(c => c.kind === 'charter').map(c => c.id), dataTag: mutationGuard.tag, records: records.length,
+    mutationPolicy: mutationGuard.summary(), notice: ap.restricted
+      ? 'User memilih DIBATASI: run hanya-baca. Langkah mutasi dilaporkan PARTIAL TEST WITH REASON; network guard membatalkan request mutasi.'
+      : 'Sejak sekarang setiap qa_execute_action/qa_navigate wajib menyebut tcId + stepId dari plan, dengan target & value persis seperti plan (rujukan tetap mentah). Aksi/nilai di luar plan = PLAN_VIOLATION.' });
+};
+
+H.qa_probe_targets = async ({ page: pageKey, targets = [] }) => {
+  const page = needPage(); ensureRun();
+  const results = [];
+  for (const t of targets.slice(0, 60)) {
+    let R; try { R = resolveArgs({ target: t.target, selector: t.selector }); } catch (e) { results.push({ key: t.key, status: 'ERROR', reason: e.message }); continue; }
+    const loc = buildLocator(page, { target: R.target, selector: R.selector });
+    if (!loc) { results.push({ key: t.key, status: 'ERROR', reason: 'target kosong' }); continue; }
+    const n = await loc.count().catch(() => 0); let visible = 0;
+    for (let i = 0; i < Math.min(n, 25); i++) if (await loc.nth(i).isVisible().catch(() => false)) visible++;
+    results.push({ key: t.key, target: t.target, selector: t.selector, count: n, visible, status: visible === 1 ? 'UNIQUE' : visible === 0 ? (n ? 'HIDDEN' : 'NOT_FOUND') : 'AMBIGUOUS' });
+  }
+  const rec = { t: new Date().toISOString(), page: pageKey || null, path: urlInfo(page.url()).path, results };
+  const f = recorder.file('probe_results.json'); let all = []; try { all = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* */ }
+  all.push(rec); recorder.write('probe_results.json', all);
+  recorder.action({ tool: 'probe', page: pageKey, path: rec.path, unique: results.filter(r => r.status === 'UNIQUE').length, total: results.length });
+  return json({ status: 'OK', ...urlInfo(page.url()), results, summary: { unique: results.filter(r => r.status === 'UNIQUE').length, notFound: results.filter(r => r.status === 'NOT_FOUND').length, ambiguous: results.filter(r => r.status === 'AMBIGUOUS').length } });
 };
 
 H.qa_plan_status = async () => json(planLock ? { status: 'PLAN_LOCKED', ...planLock.conformance() } : { status: 'NO_PLAN', notice: 'Tidak ada plan terkunci — eksekusi bebas (tetap dengan guard mutasi).' });
@@ -637,8 +797,12 @@ H.qa_close_browser = async () => {
   if (browserManager.evidenceDir) {
     recorder.setDir(browserManager.evidenceDir);
     if (conformance) recorder.write('plan_conformance.json', conformance);
-    recorder.write('network_signals.json', { summary: netGuard.summary(), ...netGuard.signals(0) });
-    recorder.meta({ finished_at: new Date().toISOString(), mutation_ledger: { executed: ledger.executed, blocked: ledger.blocked, byCategory: ledger.byCategory }, plan_valid: conformance ? conformance.valid : null });
+    const sig = netGuard.signals(0);
+    recorder.write('network_signals.json', { summary: netGuard.summary(), ...sig, mutationResponses: netGuard.mutations.slice(-500) });
+    recorder.writeInventory({ data_tag: mutationGuard.tag, plan: conformance ? conformance.plan : null });
+    const chains = { actions: verifyChain(recorder.file('actions.jsonl')), mutation_ledger: verifyChain(mutationGuard.ledgerFile) };
+    recorder.meta({ finished_at: new Date().toISOString(), mutation_ledger: { executed: ledger.executed, blocked: ledger.blocked, byCategory: ledger.byCategory }, plan_valid: conformance ? conformance.valid : null,
+      audit_chain: { actions: chains.actions.ok, mutation_ledger: chains.mutation_ledger.ok } });
   }
   const runDir = rel(browserManager.evidenceDir);
   const result = await browserManager.closeBrowser();

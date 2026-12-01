@@ -16,7 +16,7 @@ kebenaran; Excel adalah hasil ekspor.
 | Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli. Skenario sama untuk beberapa role: `{{role:owner}}, {{role:agent}}` (dijalankan di run setiap role, harus lolos di semua) |
 | Blocked by | `Q-xx` / `assumption` / `—` (bukan `—` → TC tidak dijalankan = BLOCKED; `Q-xx (binding layer DB/LOG saja)` tidak menahan UI) |
 | Depends on | opsional: ID bagian TC lain yang harus PASSED lebih dulu di run lain (alur lintas role dipecah A/B), mis. `WEB-ORD-ASG-POS-001A` |
-| Test data | `{{data.<set>}}` dari `profiles/<ALIAS>/data/sets.yaml`; data buatan run memakai `{{TAG}}` |
+| Test data | `{{data.<set>}}` dari `profiles/<ALIAS>/data/sets.yaml` (data non-sensitif); data orang/penerima/nomor/akun dari file data uji `.secrets/<ALIAS>.env` lewat `{{secret:KEY}}` / `{{secret:KEY#n.name}}` / `{{secret:KEY#n.phone}}` (nilai tidak pernah ditulis di TC); tanggal relatif `{{date:+35d\|id-long}}`; data buatan run memakai `{{TAG}}`. Kelengkapan dicek `qa_readiness.py tc` (data di-skip → `Blocked by: data ...`) |
 | Precondition | kondisi awal bernomor |
 | Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]`. Ubah/hapus data yang SUDAH ADA wajib menyebut datanya (nama/nilai) di skenario — hanya data yang tertulis yang boleh disentuh |
 | Expected | baris per layer: `[UI] ...`, `[API] ...`, `[DB] ...`, `[LOG] ...`, masing-masing diakhiri label sumber |

@@ -20,6 +20,13 @@ export const DECISIONS = {
   approve_untagged: 'Setujui (termasuk data TANPA TAG)',
   reject: 'Tolak',
   stop: 'Hentikan run',
+  // Persetujuan plan (2026-12-01): satu keputusan per run
+  approve_full: 'Full testing — jalankan create/update/delete sesuai plan',
+  approve_restricted: 'Dibatasi — hanya-baca (langkah mutasi = PARTIAL)',
+  allow_financial: 'Izinkan aksi finansial yang tertulis di plan',
+  deny_financial: 'Jangan izinkan aksi finansial',
+  allow_external: 'Izinkan kirim pesan ke penerima data uji (.secrets)',
+  deny_external: 'Jangan kirim pesan ke pihak luar',
 };
 
 const mask = s => String(s ?? '')

@@ -78,8 +78,8 @@ pa = json.load(open(os.path.join(F, 'plans', 'feat.web.agent.plan.json')))
 ok([b['id'] for b in pa['blocked']] == ['WEB-T-Q-POS-004'], 'plan agent: Blocked by Q-PM -> blocked')
 # isi plan owner
 s = plan['testcases']
-s[0]['steps'][0].update(action='navigate', target={'path': '/customers'}); s[0]['steps'][1].update(action='fill', target={'placeholder': 'Cari'})
-s[1]['steps'][0].update(action='fill', target={'placeholder': 'Cari'}); s[1]['steps'][1].update(action='click', target={'name': 'Aktifkan'})
+s[0]['steps'][0].update(action='navigate', target={'path': '/customers'}); s[0]['steps'][1].update(action='fill', target={'placeholder': 'Cari'}, value='Pelanggan Lama')
+s[1]['steps'][0].update(action='fill', target={'placeholder': 'Cari'}, value='Pelanggan Lama'); s[1]['steps'][1].update(action='click', target={'name': 'Aktifkan'})
 s[1]['steps'][1]['mutation'].update(allowUntagged=True, data='Pelanggan Lain')
 json.dump(plan, open(pf, 'w'), indent=2)
 r = run('scripts/qa_plan.py', 'validate', pf)

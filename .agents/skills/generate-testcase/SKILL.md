@@ -257,8 +257,13 @@ Aturan tambahan:
    - Susun data uji BVA (3-value untuk Critical/High, 2-value untuk Medium, EP untuk Low).
    - Pastikan partisi valid BVA melebur ke dalam Happy Path.
 5. **Tulis Markdown (sumber kebenaran)**: `work/<ALIAS>/<fitur>/02-testcases.md` sesuai bagian 9 dan standar testcase.
-6. **Ekspor Excel**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md` lalu `--verify`.
-7. **🛑 Cross-File Consistency Verification Gate & Pelaporan**:
+6. **🛑 Kebutuhan data lengkap di tahap ini (keputusan user 2026-12-01)**:
+   - Jalankan `python3 scripts/qa_readiness.py tc work/<ALIAS>/<fitur>/02-testcases.md` → `01-data-requirements.md` (Tersedia / Kurang / Di-skip per item: `{{data.*}}` sets.yaml, `{{secret:KEY}}` .secrets, `{{role:x}}`, file uji).
+   - **Sumber data**: data uji yang menyangkut orang/penerima/nomor/akun **mengacu ke file data uji di `.secrets/<ALIAS>.env`** dan ditulis di TC/plan sebagai rujukan `{{secret:KEY}}`, `{{secret:KEY#n.name}}`, `{{secret:KEY#n.phone}}` — nilainya tidak pernah ditulis di TC, sets.yaml, atau plan. `sets.yaml` hanya data non-sensitif. Tanggal relatif pakai `{{date:+35d|id-long}}` (bukan tanggal tetap).
+   - Item **Kurang** → tampilkan ke user dan minta dilengkapi **sebelum** lanjut. Item yang user putuskan di-skip → `python3 scripts/qa_readiness.py tc <file> --mark-blocked` (TC Ready terdampak diberi `Blocked by: data ...`).
+   - Dilarang memakai data di luar yang tertulis di TC/sets.yaml/.secrets saat eksekusi nanti (guard mengunci nilai sesuai plan).
+7. **Ekspor Excel**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md` lalu `--verify`.
+8. **🛑 Cross-File Consistency Verification Gate & Pelaporan**:
    - **Verifikasi Integritas 1-ke-1**: `python3 scripts/tc_export_xlsx.py work/<ALIAS>/<fitur>/02-testcases.md --verify` wajib `VERIFY OK`.
    - **Uji parser**: `python3 .agents/skills/mobile-qa-execution/scripts/parse_mobile_testcase.py <file> --platform android` dan/atau `python3 .agents/skills/browser-qa-execution/scripts/parse_testcase.py <file>` harus `PASSED` untuk TC platform terkait.
    - **Strict Grep-Before-Answer**: Dilarang menyebutkan kode Test Case ID, nomor baris, atau nama tabel dalam percakapan tanpa melakukan pencarian eksak (`grep_search` / `view_file`) ke file fisik terlebih dahulu untuk mencegah halusinasi kode ID.

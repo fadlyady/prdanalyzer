@@ -14,6 +14,15 @@ Aturan (keputusan user 26-27 Nov 2026):
   python3 scripts/qa_plan.py validate <plan.json>   -> skema, langkah vs TC, deklarasi mutasi & data, drift file TC
   python3 scripts/qa_plan.py summary <plan.json>    -> ringkasan scope, mutasi, aksi device, langkah manual (bahan persetujuan)
   python3 scripts/qa_plan.py migrate <plan-lama.json> --testcases <02-testcases.md> --role <role>   (plan mobile lama -> v1)
+  python3 scripts/qa_plan.py add-teardown <plan.json> [--flow <kunci flow registry>] [--alias <ALIAS>]
+                                  -> tambah kasus teardown (mis. nonaktifkan data terjadwal) untuk data mutation.lifecycle="scheduled"
+
+Plan sebagai kontrak (2026-12-01):
+  - fill/select/upload WAJIB punya "value" (kunci nilai). Nilai/target boleh memuat {{TAG}}, {{secret:KEY}}, {{secret:KEY#n.name|phone}},
+    {{date:+35d|iso|id-long|dd/mm/yyyy|months-ahead}} — diresolve guard saat run. {{data.*}} wajib sudah diganti nilainya.
+  - Data penerima/orang dari .secrets TIDAK boleh ditulis literal di plan (pakai {{secret:...}}); key yang dirujuk harus ada.
+  - mutation: {category, record?, lifecycle? (sent|scheduled|permanent|none), keep?, teardown?}; record = data yang boleh
+    diubah/dihapus (pengganti aturan jendela TAG). Langkah boleh punya "optional": true dan "check": [{assert, expected, target?}].
 Setujui: node scripts/qa_plan_approve.mjs <plan.json>   (dialog di komputer user; plan berubah = wajib setujui ulang)
 """
 import hashlib, json, os, re, sys
@@ -32,6 +41,61 @@ MOB_KINDS = ['do', 'assert', 'anyOf', 'ifVisible', 'device', 'home', 'capture', 
 RISK = ['navigation', 'create', 'state_change', 'update', 'delete', 'external', 'session_end', 'financial']
 MUT_WORDS = re.compile(r'\b(simpan|hapus|kirim|ubah|edit|aktifkan|nonaktifkan|tambah|buat|submit|delete|save|send|archive|arsipkan|closing|handover|assign)\b', re.I)
 PLATFORM_PREFIX = {'WEB': 'web', 'MOB': 'android', 'MOBILE': 'android', 'AND': 'android', 'ANDROID': 'android', 'IOS': 'ios'}
+
+
+REF_RX = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
+REF_OK = re.compile(r'^(TAG|secret:[A-Z0-9_]+(#\d+(\.(name|phone))?)?|date:[+-]?\d+\s*[dwm]?(\s*\|\s*(iso|id-long|dd/mm/yyyy|months-ahead))?)$', re.I)
+ASSERTS = ['visible', 'hidden', 'not_visible', 'contains_text', 'text_visible', 'text_not_visible', 'value_equals', 'attribute_equals',
+           'count_equals', 'enabled', 'disabled', 'url_contains', 'toast_seen']
+LIFECYCLES = ['sent', 'scheduled', 'permanent', 'none']
+PHONE_RX = re.compile(r'(?<!\d)(\+?62|0)8\d{7,12}(?!\d)')
+
+
+def _parse_env(path):
+    env = {}
+    if not os.path.isfile(path): return env
+    for line in open(path, encoding='utf-8'):
+        t = line.strip()
+        if not t or t.startswith('#') or '=' not in t: continue
+        k, v = t.split('=', 1)
+        env[k.strip().replace('export ', '')] = v.strip().strip('"').strip("'")
+    return env
+
+
+def secrets_env():
+    """Isi .secrets/<profil aktif>.env (dipakai hanya untuk cek nama key & mencari data pribadi literal; nilai tidak pernah dicetak)."""
+    base = _parse_env(os.path.join(ROOT, '.env'))
+    alias = (os.environ.get('QA_ACTIVE_PROFILE') or base.get('QA_ACTIVE_PROFILE') or '').strip()
+    if not alias: return None, {}
+    return alias, _parse_env(os.path.join(ROOT, '.secrets', f'{alias}.env'))
+
+
+def personal_values(env):
+    """Nama/nomor orang dari data uji .secrets (QA_TEST_RECIPIENTS, QA_SAMPLE_CUSTOMER, nomor di allowlist)."""
+    out = set()
+    for item in (env.get('QA_TEST_RECIPIENTS') or '').split(','):
+        for part in item.split(':'):
+            part = part.strip()
+            if len(part) >= 4: out.add(part)
+    for key in ('QA_SAMPLE_CUSTOMER',):
+        for part in (env.get(key) or '').split(','):
+            if len(part.strip()) >= 6: out.add(part.strip())
+    for part in (env.get('QA_TEST_RECIPIENT_ALLOWLIST') or '').split(','):
+        if re.fullmatch(r'\+?\d{8,}', part.strip()): out.add(part.strip())
+    return out
+
+
+def strings_of(step):
+    vals = []
+    for k in ('value',):
+        if isinstance(step.get(k), str): vals.append(step[k])
+    for t in [step.get('target') or {}] + list(step.get('targets') or []):
+        if isinstance(t, dict): vals += [v for v in t.values() if isinstance(v, str)]
+    m = step.get('mutation') or {}
+    if isinstance(m.get('record'), str): vals.append(m['record'])
+    for c in step.get('check') or []:
+        if isinstance(c, dict) and isinstance(c.get('expected'), str): vals.append(c['expected'])
+    return vals
 
 
 def sha(path):
@@ -192,6 +256,9 @@ def _check_android_step(s, loc, errs, warns):
 
 def validate(plan_path):
     errs, warns = [], []
+    _alias, _env = secrets_env()
+    sec_env = _env if _alias else None
+    pii = personal_values(_env) if _alias else set()
     try:
         plan = json.load(open(plan_path, encoding='utf-8'))
     except Exception as e:  # noqa: BLE001
@@ -253,9 +320,34 @@ def validate(plan_path):
                     if s.get('action') == 'navigate' and not (t.get('path') or t.get('urlVar')): errs.append(f'{loc}: navigate butuh target.path / target.urlVar')
                     elif s.get('action') not in ('reload', 'keyboard', 'scroll', 'navigate') and not t: errs.append(f'{loc}: target kosong')
                     if t.get('url'): errs.append(f'{loc}: jangan simpan URL lengkap di plan — pakai path atau urlVar')
+                    if s.get('action') in ('fill', 'select', 'upload') and 'value' not in s:
+                        errs.append(f'{loc}: {s.get("action")} wajib punya "value" (kunci nilai: data di luar plan tidak boleh dipakai)')
+                    for ck in s.get('check') or []:
+                        if not isinstance(ck, dict) or ck.get('assert') not in ASSERTS:
+                            errs.append(f'{loc}: check tidak valid ({ck}) — pakai {{"assert": <{"|".join(ASSERTS)}>, "expected": ...}}')
+                    if 'optional' in s and not isinstance(s['optional'], bool): errs.append(f'{loc}: optional harus true/false')
                 else:
                     _check_android_step(s, loc, errs, warns)
                     if 'manual' in s or s.get('manualFallback'): warns.append(f'{loc}: langkah MANUAL QA — hasil TC maksimal PASSED (LOW CONFIDENCE)')
+                for txt in strings_of(s):
+                    for ref in REF_RX.findall(txt):
+                        if ref.startswith('data.'):
+                            errs.append(f'{loc}: rujukan {{{{{ref}}}}} belum diganti nilainya dari sets.yaml (guard tidak me-resolve data.*)')
+                        elif ref.startswith('role:'):
+                            continue
+                        elif not REF_OK.match(ref):
+                            errs.append(f'{loc}: rujukan {{{{{ref}}}}} tidak dikenal (TAG | secret:KEY[#n[.name|phone]] | date:+Nd[|format])')
+                        elif ref.lower().startswith('secret:') and sec_env is not None and ref.split(':', 1)[1].split('#')[0] not in sec_env:
+                            errs.append(f'{loc}: key {ref.split(":", 1)[1].split("#")[0]} tidak ada di .secrets profil aktif — lengkapi dulu (readiness)')
+                    if pii and any(v in txt for v in pii):
+                        errs.append(f'{loc}: memuat data orang/penerima dari .secrets secara literal — ganti dengan rujukan {{{{secret:KEY#n.name}}}} / {{{{secret:KEY#n.phone}}}}')
+                    elif PHONE_RX.search(txt):
+                        errs.append(f'{loc}: memuat nomor telepon literal — simpan di .secrets dan pakai {{{{secret:...}}}}')
+                mm = s.get('mutation') or {}
+                if mm:
+                    if mm.get('lifecycle') and mm['lifecycle'] not in LIFECYCLES: errs.append(f'{loc}: mutation.lifecycle harus {"|".join(LIFECYCLES)}')
+                    if 'record' in mm and not (isinstance(mm['record'], str) and mm['record'].strip()): errs.append(f'{loc}: mutation.record harus teks (nama data yang boleh diubah/dihapus)')
+                    if mm.get('lifecycle') == 'scheduled' and not mm.get('record'): errs.append(f'{loc}: data terjadwal wajib punya mutation.record (untuk teardown nonaktif)')
                 m = s.get('mutation')
                 if m: _check_mutation(m, loc, plan, src_tc, errs, warns)
                 elif kind == 'tc' and MUT_WORDS.search(s.get('desc', '')) and not s.get('assert') and s.get('action') != 'navigate':
@@ -273,6 +365,10 @@ def validate(plan_path):
                 warns.append(f'{cid}: plan lama tanpa tcStep — keterlacakan ke langkah TC tidak bisa dicek')
     for b in plan.get('blocked') or []:
         if src_map is not None and b.get('id') not in src_map: warns.append(f'blocked: {b.get("id")} tidak ada di file TC')
+    sched = [f"{c.get('id')}/{s.get('id')}" for c in (plan.get('testcases') or []) + (plan.get('setup') or []) if isinstance(c, dict)
+             for s in c.get('steps') or [] if isinstance(s, dict) and (s.get('mutation') or {}).get('lifecycle') == 'scheduled' and not (s.get('mutation') or {}).get('keep')]
+    if sched and not plan.get('teardown'):
+        warns.append(f'{len(sched)} data terjadwal tanpa teardown (keputusan user: nonaktifkan di akhir run) — jalankan: python3 scripts/qa_plan.py add-teardown {rel(plan_path)}')
     if platform == 'android':
         for f in plan.get('supportFiles') or []:
             if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file di mobile-execution/automate-support/')
@@ -300,6 +396,13 @@ def summary(plan):
             'setup': [{'id': c.get('id'), 'purpose': c.get('purpose')} for c in plan.get('setup') or []],
             'teardown': [c.get('id') for c in plan.get('teardown') or []], 'charters': [c.get('id') for c in plan.get('charters') or []],
             'mutations': muts, 'mutations_by_category': by_cat, 'existing_data_changes': untagged,
+            'external_steps': by_cat.get('external', 0), 'financial_steps': by_cat.get('financial', 0),
+            'records': sorted({(s.get('mutation') or {}).get('record') for c in (plan.get('testcases') or []) + (plan.get('setup') or []) if isinstance(c, dict)
+                               for s in c.get('steps') or [] if isinstance(s, dict) and (s.get('mutation') or {}).get('record')}),
+            'scheduled_data': [f"{c.get('id')}/{s.get('id')}" for c in (plan.get('testcases') or []) + (plan.get('setup') or []) if isinstance(c, dict)
+                               for s in c.get('steps') or [] if isinstance(s, dict) and (s.get('mutation') or {}).get('lifecycle') == 'scheduled'],
+            'secret_refs': sorted({r.split(':', 1)[1].split('#')[0] for c in (plan.get('testcases') or []) + (plan.get('setup') or []) + (plan.get('teardown') or []) if isinstance(c, dict)
+                                   for s in c.get('steps') or [] if isinstance(s, dict) for txt in strings_of(s) for r in REF_RX.findall(txt) if r.startswith('secret:')}),
             'device_actions': device, 'manual_steps': manual, 'support_files': plan.get('supportFiles') or []}
 
 
@@ -341,12 +444,67 @@ def cmd_migrate(args):
     print(f'Plan v1: {rel(out)} — mode safe. Isi tcStep/tcExpected tiap langkah, lalu: python3 scripts/qa_plan.py validate {rel(out)}')
 
 
+def cmd_add_teardown(args):
+    """Teardown data terjadwal (keputusan user 2026-12-01: data terjadwal dinonaktifkan, data tetap ada).
+    Langkah diambil dari flow registry selector profil (default flows["teardown.scheduled"]); {{record}} = mutation.record."""
+    path_ = args[0]; plan = json.load(open(path_, encoding='utf-8'))
+    alias = opt(args, '--alias') or secrets_env()[0]
+    if not alias: sys.exit('--alias wajib (atau QA_ACTIVE_PROFILE di .env).')
+    reg_p = os.path.join(ROOT, 'profiles', alias, 'knowledge', plan.get('platform') if plan.get('platform') == 'android' else 'web', 'selectors', 'registry.json')
+    if not os.path.isfile(reg_p): sys.exit(f'Registry selector tidak ada: {rel(reg_p)}')
+    reg = json.load(open(reg_p, encoding='utf-8'))
+    try:
+        import yaml  # noqa: F401
+        sets = (yaml.safe_load(open(os.path.join(ROOT, 'profiles', alias, 'data', 'sets.yaml'), encoding='utf-8')) or {}).get('staging', {})
+    except Exception:  # noqa: BLE001
+        sets = {}
+
+    def res(v):
+        def r(m):
+            node = sets
+            for k in m.group(1).split('.'):
+                node = node.get(k) if isinstance(node, dict) else None
+            if isinstance(node, dict): node = node.get('value')
+            return str(node) if node is not None else m.group(0)
+        return re.sub(r'\{\{data\.([\w.]+)\}\}', r, v) if isinstance(v, str) else v
+    made = 0; existing = {t.get('record') for t in plan.get('teardown') or []}
+    for c in (plan.get('setup') or []) + (plan.get('testcases') or []):
+        for s in c.get('steps') or []:
+            m = s.get('mutation') or {}
+            if m.get('lifecycle') != 'scheduled' or m.get('keep') or not m.get('record') or m['record'] in existing: continue
+            fk = opt(args, '--flow') or m.get('teardown_flow') or 'teardown.scheduled'
+            flow = (reg.get('flows') or {}).get(fk)
+            if not flow: sys.exit(f'Flow "{fk}" tidak ada di {rel(reg_p)} — tambahkan langkah teardown di registry dulu.')
+            steps = []
+            for i, ref in enumerate(flow.get('steps') or [], 1):
+                if ref.startswith('nav:'):
+                    steps.append({'id': f'T{i}', 'desc': f'Buka {ref[4:]}', 'action': 'navigate', 'target': {'path': ref[4:]}}); continue
+                pk, _, ek = ref.partition('.')
+                el = ((reg.get('pages') or {}).get(pk) or {}).get('elements', {}).get(ek)
+                if not el: sys.exit(f'Elemen {ref} (flow {fk}) tidak ada di registry.')
+                st = {'id': f'T{i}', 'desc': el.get('label', ek), 'action': el['action'], 'target': {k: res(v) for k, v in (el.get('target') or {}).items()}}
+                if ref in (flow.get('values') or {}): st['value'] = flow['values'][ref].replace('{{record}}', m['record'])
+                if el.get('mutation'):
+                    st['mutation'] = {'category': el['mutation']['category'], 'allowUntagged': False, 'record': m['record'], 'teardown': flow.get('teardown', 'nonaktif')}
+                if ref in (flow.get('checks') or {}):
+                    st['check'] = [{**ck, 'expected': str(ck.get('expected', '')).replace('{{record}}', m['record'])} for ck in flow['checks'][ref]]
+                steps.append(st)
+            made += 1
+            plan.setdefault('teardown', []).append({'id': f'TD-{made:02d}', 'title': f'Teardown ({flow.get("teardown", "nonaktif")}): {m["record"]}',
+                                                    'record': m['record'], 'for': f"{c.get('id')}/{s.get('id')}", 'steps': steps})
+            existing.add(m['record'])
+    json.dump(plan, open(path_, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
+    print(f'{made} kasus teardown ditambahkan ke {rel(path_)}. Jalankan validate lalu setujui ulang plan.')
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__); sys.exit(1)
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == 'init':
         return cmd_init(args)
+    if cmd == 'add-teardown':
+        return cmd_add_teardown(args)
     if cmd == 'migrate':
         return cmd_migrate(args)
     plan, errs, warns = validate(args[0])

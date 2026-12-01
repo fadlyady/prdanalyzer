@@ -40,7 +40,10 @@ GENERIC = [
 ]
 EMAIL = re.compile(r'\b[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b')
 NON_SECRET_KEYS = {'QA_ACTIVE_PROFILE', 'QA_DATA_TAG_PREFIX', 'QA_DEFAULT_MOBILE_ROLE', 'QA_MUTATION_MODE', 'QA_REQUIRE_DATA_TAG',
-                   'QA_TAG_CONTEXT_WINDOW', 'QA_FINANCIAL_SANDBOX', 'QA_ALLOW_ANCHORED_COORDINATE_MUTATION', 'E2E_ENV', 'MOBILE_QUIET_NOTIFICATIONS'}
+                   'QA_TAG_CONTEXT_WINDOW', 'QA_FINANCIAL_SANDBOX', 'QA_ALLOW_ANCHORED_COORDINATE_MUTATION', 'E2E_ENV', 'MOBILE_QUIET_NOTIFICATIONS',
+                   # kunci kebijakan guard (nilai enum/angka, bukan rahasia) — mis. dialog/enforce/observe memicu temuan palsu
+                   'QA_APPROVAL_CHANNEL', 'QA_APPROVAL_TIMEOUT_SEC', 'QA_PLAN_APPROVAL_TTL_HOURS', 'QA_NETWORK_GUARD', 'QA_NETWORK_GUARD_POST',
+                   'QA_NETWORK_MUTATION_WINDOW_MS', 'QA_MUTATION_MAX', 'QA_RESOURCE_ID_KEYS', 'QA_ALLOW_MODE_WITHOUT_PLAN'}
 PLACEHOLDER = re.compile(r'(?i)^(x+|\*+|your[-_].*|example.*|changeme|placeholder|true|false|safe|full|full_external|off|staging|delete,update|\d{1,5}|https?://(staging\.)?example\.com.*)$')
 
 def read_env_values():

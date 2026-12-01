@@ -56,6 +56,8 @@ export class MutationGuard extends MutationPolicy {
       isNavigation: Boolean(el.isLink),
       allowNavigationOverride: Boolean(opts.allowNavigationOverride),
       approval: opts.approval || null,
+      record: opts.record || null,
+      recordScope: opts.record ? (el.inRow ? `${el.text || ''} ${el.ctx || ''}` : `${el.text || ''} ${el.ctx || ''} ${opts.screenText || ''}`) : null,
     });
   }
 }

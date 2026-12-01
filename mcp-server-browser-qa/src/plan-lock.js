@@ -5,6 +5,14 @@
  *  - Setiap aksi interaksi wajib menyebut {tcId, stepId}; TC harus dalam scope, step ada, aksi & target cocok,
  *    mutasi harus dideklarasikan, urutan maju. Selain itu PLAN_VIOLATION (diblokir).
  *  - Mengubah plan = sha berubah = persetujuan tidak berlaku.
+ *  - Plan sebagai kontrak (2026-12-01):
+ *    · kunci nilai: fill/select/upload/press/keyboard yang punya `value` di plan wajib dikirim dengan nilai yang SAMA
+ *      (bentuk mentah, mis. "QAAUTO {{TAG}}" / "{{secret:QA_TEST_RECIPIENTS#1.name}}"); beda = PLAN_VIOLATION.
+ *    · plan = sumber kategori: mutasi yang hanya "terdeteksi" dari teks tombol tetapi tidak dideklarasikan -> peringatan +
+ *      aksi dijalankan tanpa jendela mutasi (network guard membatalkan request). Kecuali kategori keras (financial,
+ *      session_end, external) -> tetap PLAN_VIOLATION. `"authority": false` di plan = perilaku lama (selalu pelanggaran).
+ *    · persetujuan diikat ke app: alias profil (QA_ACTIVE_PROFILE) + sha host URL target. Beda app = setujui terpisah.
+ *    · langkah `optional: true` boleh dilewati (tidak dihitung "tidak dijalankan").
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +30,9 @@ export function flatSteps(steps) {
   return out;
 }
 const norm = s => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const HARD = ['financial', 'session_end', 'external'];
+const VALUE_ACTIONS = ['fill', 'select', 'upload', 'press', 'keyboard'];
+export const hostSha = u => { try { return crypto.createHash('sha256').update(new URL(u).hostname.toLowerCase()).digest('hex'); } catch { return null; } };
 
 export const sha256File = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 export const keyPath = root => path.join(root, '.secrets', '.approval_key');
@@ -104,6 +115,13 @@ export function loadApprovedPlan(root, planFile, env = {}) {
   if (approval.plan_sha256 !== sha) return { ok: false, reason: 'Plan berubah setelah disetujui (sha256 berbeda) — setujui ulang plan.' };
   if (approval.expires_at && Date.parse(approval.expires_at) < Date.now()) return { ok: false, reason: `Persetujuan plan kedaluwarsa (${approval.expires_at}) — setujui ulang.` };
   if (approval.decision !== 'approved') return { ok: false, reason: 'Plan tidak berstatus disetujui.' };
+  // Persetujuan berlaku untuk SATU app (keputusan user 2026-12-01): alias profil + host target harus sama.
+  if (approval.alias && env.QA_ACTIVE_PROFILE && approval.alias !== env.QA_ACTIVE_PROFILE)
+    return { ok: false, reason: `Persetujuan ini untuk app ${approval.alias}, profil aktif ${env.QA_ACTIVE_PROFILE}. Beda app = persetujuan terpisah.` };
+  if (approval.base_host_sha) {
+    const cur = hostSha(env[approval.url_var || 'E2E_BASE_URL_STAGING'] || '');
+    if (cur && cur !== approval.base_host_sha) return { ok: false, reason: `Host ${approval.url_var || 'E2E_BASE_URL_STAGING'} berubah sejak plan disetujui — setujui ulang.` };
+  }
   return { ok: true, plan, approval, sha, file: abs };
 }
 
@@ -112,9 +130,12 @@ export class PlanLock {
     this.plan = plan; this.approval = approval; this.sha = sha; this.file = file;
     this.cases = new Map(planCases(plan).map(c => [c.id, c]));
     this.progress = new Map(); // id -> {last, executed:Set, blocked:Set, violations:[]}
-    this.violations = []; this.approvedScopes = new Set();
+    this.violations = []; this.warnings = []; this.approvedScopes = new Set();
   }
-  get mode() { return this.plan.mode; }
+  get mode() { return this.approval && this.approval.restricted ? 'safe' : this.plan.mode; }
+  get authority() { return this.plan.authority !== false; }
+  /** Record (mentah, sebelum resolve) yang disebut plan untuk update/delete/ubah status. */
+  records() { return [...new Set(planCases(this.plan).flatMap(c => (c.steps || []).map(s => s.mutation && s.mutation.record).filter(Boolean)))]; }
   get granularity() { return this.plan.approval_granularity; }
   p(id) { if (!this.progress.has(id)) this.progress.set(id, { last: -1, executed: new Set(), blocked: new Set() }); return this.progress.get(id); }
   violation(v) { const rec = { t: new Date().toISOString(), ...v }; this.violations.push(rec); return { ok: false, status: 'PLAN_VIOLATION', ...rec }; }
@@ -140,13 +161,29 @@ export class PlanLock {
     const s = steps[idx]; const pr = this.p(q.tcId);
     if (idx < pr.last) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Urutan mundur: ${q.stepId} setelah ${steps[pr.last].id} (ulang TC = jalankan ulang run).` });
     if (s.action !== q.action) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Aksi ${q.action} berbeda dari plan (${s.action}).` });
-    if (!this.targetMatches(s, q)) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Target berbeda dari plan (plan: ${JSON.stringify(s.target).slice(0, 120)}; aktual: ${String((q.el && (q.el.text || q.el.hint)) || q.selector || q.path || '-').slice(0, 80)}).` });
-    const declared = s.mutation && s.mutation.category;
-    if (q.detectedCategory && q.detectedCategory !== 'navigation') {
-      if (!declared) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Mutasi ${q.detectedCategory} terdeteksi tetapi tidak dideklarasikan di plan.` });
-      if (RISK.indexOf(q.detectedCategory) > RISK.indexOf(declared)) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Mutasi terdeteksi ${q.detectedCategory} lebih berisiko dari deklarasi plan (${declared}).` });
+    if (!this.targetMatches(s, q)) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Target berbeda dari plan (plan: ${JSON.stringify(s.target).slice(0, 120)}; aktual: ${String((q.el && (q.el.text || q.el.hint)) || q.selector || (q.target && q.target.selector) || q.path || '-').slice(0, 80)}).` });
+    const warnings = [];
+    if (VALUE_ACTIONS.includes(s.action)) {
+      if (s.value !== undefined && s.value !== null) {
+        if (q.value === undefined || String(q.value) !== String(s.value))
+          return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Nilai berbeda dari plan untuk ${s.action} (data di luar kesepakatan tidak boleh dipakai).` });
+      } else if (['fill', 'select', 'upload'].includes(s.action)) warnings.push({ code: 'VALUE_UNLOCKED', reason: `Langkah ${s.id} tidak punya value di plan — nilai tidak dikunci (plan lama).` });
     }
-    return { ok: true, kind: c.kind, step: s, index: idx, declared: declared || null };
+    const declared = s.mutation && s.mutation.category;
+    let undeclaredDetected = null;
+    if (q.detectedCategory && q.detectedCategory !== 'navigation') {
+      const hard = HARD.includes(q.detectedCategory);
+      if (!declared) {
+        if (!this.authority || hard) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Mutasi ${q.detectedCategory} terdeteksi tetapi tidak dideklarasikan di plan.` });
+        undeclaredDetected = q.detectedCategory;
+        warnings.push({ code: 'CATEGORY_MISMATCH', reason: `Teks elemen terbaca ${q.detectedCategory}, plan tidak mendeklarasikan mutasi: dijalankan tanpa jendela mutasi (request mutasi dibatalkan network guard).` });
+      } else if (RISK.indexOf(q.detectedCategory) > RISK.indexOf(declared)) {
+        if (!this.authority || hard) return this.violation({ tcId: q.tcId, stepId: q.stepId, reason: `Mutasi terdeteksi ${q.detectedCategory} lebih berisiko dari deklarasi plan (${declared}).` });
+        warnings.push({ code: 'CATEGORY_MISMATCH', reason: `Teks elemen terbaca ${q.detectedCategory}, plan mendeklarasikan ${declared}: kategori plan dipakai.` });
+      }
+    }
+    if (warnings.length) (this.warnings = this.warnings || []).push(...warnings.map(w => ({ t: new Date().toISOString(), tcId: q.tcId, stepId: q.stepId, ...w })));
+    return { ok: true, kind: c.kind, step: s, index: idx, declared: declared || null, undeclaredDetected, warnings };
   }
 
   /** q: {tcId, stepId, action ('tap'|... atau 'device:<aksi>'|'push:<file>'), el:{id,label}, detectedCategory} */
@@ -193,8 +230,10 @@ export class PlanLock {
       return Boolean(t.path) && norm(q.path || '').replace(/\/$/, '') === norm(t.path).replace(/\/$/, '');
     }
     if (['reload', 'keyboard', 'scroll'].includes(s.action) && !Object.keys(t).length) return true;
-    if (t.selector && q.selector && t.selector === q.selector) return true;
     const qt = q.target || {};
+    const qsel = q.selector || qt.selector; // selector boleh dikirim di parameter selector atau target.selector
+    if (t.selector && qsel && t.selector === qsel) return true;
+    if (t.selector) return false;
     for (const k of ['testId', 'name', 'text', 'label', 'placeholder']) if (t[k] && qt[k] && norm(t[k]) === norm(qt[k])) return true;
     const actual = norm(`${q.el?.text || ''} ${q.el?.hint || ''} ${q.el?.placeholder || ''}`);
     const want = [t.text, t.name, t.label, t.placeholder, t.testId].filter(Boolean).map(norm);
@@ -213,12 +252,15 @@ export class PlanLock {
     for (const c of planCases(this.plan)) {
       if (c.kind === 'charter' && this.platform === 'web') { cases.push({ id: c.id, kind: c.kind }); continue; }
       const pr = this.progress.get(c.id) || { executed: new Set(), blocked: new Set() };
-      const planned = this.steps(c).filter(s => this.platform !== 'android' || s.do || s.device).map(s => s.id);
+      const steps = this.steps(c).filter(s => this.platform !== 'android' || s.do || s.device);
+      const planned = steps.map(s => s.id); const optional = new Set(steps.filter(s => s.optional).map(s => s.id));
       cases.push({ id: c.id, kind: c.kind, planned: planned.length, executed: pr.executed.size, blocked: pr.blocked.size,
-        notExecuted: planned.filter(x => !pr.executed.has(x) && !pr.blocked.has(x)) });
+        notExecuted: planned.filter(x => !pr.executed.has(x) && !pr.blocked.has(x) && !optional.has(x)),
+        optionalSkipped: planned.filter(x => optional.has(x) && !pr.executed.has(x) && !pr.blocked.has(x)) });
     }
     return { plan: path.basename(this.file), plan_sha256: this.sha, platform: this.platform, role: this.role, approved_by: this.approval.approved_by, approved_at: this.approval.approved_at,
-      mode: this.mode, granularity: this.granularity, violations: this.violations, violationCount: this.violations.length,
+      mode: this.mode, restricted: Boolean(this.approval.restricted), authority: this.authority, alias: this.approval.alias || null,
+      granularity: this.granularity, violations: this.violations, violationCount: this.violations.length, warnings: this.warnings || [],
       valid: this.violations.length === 0, cases };
   }
 }
