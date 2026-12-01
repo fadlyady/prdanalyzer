@@ -3,7 +3,7 @@
 QA Guard Scan — penjaga commit agnostik (P8 Pondasi Workflow).
 
 Menolak commit yang memuat:
-  1. Nilai rahasia: setiap nilai di .env, .secrets/*.env, mcp-server-database-qa/.env.docker
+  1. Nilai rahasia: setiap nilai di .env, .secrets/*.env, mcp/database-qa/.env.docker
   2. Istilah terlarang lokal: .secrets/denylist.txt (identitas aplikasi/organisasi/data uji)
   3. Pola rahasia umum: private key, token cloud, JWT, password berisi nilai
   4. Email dengan domain di luar allowlist contoh
@@ -23,10 +23,16 @@ ROOT = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=Tr
 
 FORBIDDEN_PATHS = [
     r'(^|/)\.env$', r'(^|/)\.env\.(?!example$|docker\.example$)[^/]+$', r'(^|/)\.secrets/', r'(^|/)\.backup/',
+    # projects/: hanya template, README, dan _registry contoh yang boleh di-commit; folder project (nama produk, data, run) lokal
+    r'^projects/(?!_template/|README\.md$|_registry\.example\.yaml$)[^/]+',
+    r'^runner-skill/(browser|mobile)-execution/_unassigned-runs/(?!\.gitkeep$)', r'^runner-skill/mobile-execution/system-knowledge/',
+    r'^runner-skill/doc-analyzer/inbox/(?!\.gitkeep$)', r'^runner-skill/doc-analyzer/master-context/(?!\.gitkeep$|README\.md$)',
+    r'^runner-skill/testcase-support/fixtures/(?!README\.md$|\.gitkeep$|qa_sample_)',
+    # nama lama (sebelum restrukturisasi 2026-12-01) tetap dijaga bila folder dibuat ulang
     r'^profiles/(?!_template/)[^/]+/', r'^work/(?!\.gitkeep$|README\.md$)',
-    r'(^|/)automate-result/(?!\.gitkeep$)', r'(^|/)probe-result/(?!\.gitkeep$)', r'(^|/)build-apk/(?!\.gitkeep$)',
+    r'(^|/)automate-result/(?!\.gitkeep$)', r'(^|/)probe-results?/(?!\.gitkeep$)', r'(^|/)build-apk/(?!\.gitkeep$)', r'(^|/)builds/(?!\.gitkeep$)',
     r'(^|/)result-testcase/(?!\.gitkeep$)', r'(^|/)adhoc-document/(?!\.gitkeep$)', r'(^|/)otherTasks/(?!\.gitkeep$)',
-    r'(^|/)strukturmenu/.*\.(png|jpe?g|json|md|xml)$', r'(^|/)Testcase-support/.*\.(xlsx|docx|pdf)$',
+    r'(^|/)strukturmenu/.*\.(png|jpe?g|json|md|xml)$', r'(^|/)testcase-support/.*\.(xlsx|docx)$',
     r'\.(apk|aab|ipa|mp4|mov|har)$', r'_logcat\.txt$', r'(^|/)mutation_ledger\.jsonl$',
 ]
 ALLOWED_EMAIL_DOMAINS = {'example.com', 'example.org', 'example.net', 'contoh.com', 'domain.com', 'test.com', 'mail.com', 'anthropic.com', 'users.noreply.github.com'}
@@ -48,7 +54,7 @@ PLACEHOLDER = re.compile(r'(?i)^(x+|\*+|your[-_].*|example.*|changeme|placeholde
 
 def read_env_values():
     vals = set()
-    files = [os.path.join(ROOT, '.env'), os.path.join(ROOT, 'mcp-server-database-qa', '.env.docker')]
+    files = [os.path.join(ROOT, '.env'), os.path.join(ROOT, 'mcp/database-qa', '.env.docker')]
     sd = os.path.join(ROOT, '.secrets')
     if os.path.isdir(sd):
         files += [os.path.join(sd, f) for f in os.listdir(sd) if f.endswith('.env')]
@@ -74,11 +80,13 @@ def read_denylist():
     return [l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')]
 
 def read_work_testdata():
-    """Nilai dalam kutip dari TC lokal (work/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
+    """Nilai dalam kutip dari TC lokal (projects/*/features/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
     Dipakai sebagai PERINGATAN (tidak menolak commit) karena sebagian bisa berupa kata UI generik."""
     vals = set()
-    wd = os.path.join(ROOT, 'work')
+    wd = os.path.join(ROOT, 'projects')
     for base, _, files in os.walk(wd):
+        if '/features/' not in base.replace(os.sep, '/') + '/':
+            continue
         for fn in files:
             if fn.endswith('.md') and 'testcase' in fn.lower():
                 try:
@@ -156,7 +164,7 @@ def main(args):
         tdata = read_work_testdata()
         warns = []
         for f in files:
-            if re.match(r'^work/', f):
+            if re.match(r'^(work|projects)/', f):
                 continue
             for line in added_lines(f):
                 for v in tdata:

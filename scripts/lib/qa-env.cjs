@@ -23,24 +23,85 @@ function parseEnvFile(file) {
   return env;
 }
 
+/** Peta lokasi folder (scripts/lib/qa-paths.json) — satu sumber untuk semua runner/MCP/skrip. */
+const PATHS = JSON.parse(fs.readFileSync(path.join(__dirname, 'qa-paths.json'), 'utf-8'));
+
+/** Folder project untuk alias: projects/<slug>/ yang project.yaml-nya berisi `alias: <ALIAS>`; fallback projects/<ALIAS>/. */
+function projectDirFor(root, alias) {
+  const base = path.join(root, PATHS.projects);
+  if (fs.existsSync(base)) {
+    for (const d of fs.readdirSync(base)) {
+      if (d.startsWith('_') || d.startsWith('.')) continue;
+      for (const f of PATHS.project_files) {
+        const pf = path.join(base, d, f);
+        if (!fs.existsSync(pf)) continue;
+        const m = /^alias:\s*["']?([A-Za-z0-9_-]+)/m.exec(fs.readFileSync(pf, 'utf-8'));
+        if (m && m[1] === alias) return path.join(base, d);
+      }
+    }
+  }
+  return path.join(base, alias);
+}
+
 function activeProfile(root) {
   const base = parseEnvFile(path.join(root, '.env'));
   const alias = (process.env.QA_ACTIVE_PROFILE || base.QA_ACTIVE_PROFILE || '').trim();
   if (!alias) return { alias: null, base };
   if (!/^[A-Za-z0-9_-]+$/.test(alias)) throw new Error(`QA_ACTIVE_PROFILE tidak valid: ${alias}`);
+  const projectDir = projectDirFor(root, alias);
   return {
-    alias, base,
-    profileDir: path.join(root, 'profiles', alias),
-    secretsFile: path.join(root, '.secrets', `${alias}.env`),
-    workDir: path.join(root, 'work', alias),
+    alias, base, projectDir, slug: path.basename(projectDir),
+    profileDir: projectDir, // nama lama (profil) = folder project
+    secretsFile: path.join(root, PATHS.secrets, `${alias}.env`),
+    workDir: path.join(projectDir, PATHS.features), // nama lama (projects/<slug>/features) = projects/<slug>/features
   };
+}
+
+/** Path absolut dari kunci qa-paths.json, mis. qaPath(root, 'fixtures') atau qaPath(root, 'mcp', 'browser'). */
+function qaPath(root, ...keys) {
+  let v = PATHS; for (const k of keys) v = v && v[k];
+  if (typeof v !== 'string') throw new Error(`qa-paths.json tidak punya kunci ${keys.join('.')}`);
+  return path.join(root, v);
+}
+
+/** Folder run tanpa fitur terdaftar (fallback) per platform: web | android. */
+function unassignedRunsDir(root, platform) { return path.join(root, PATHS.unassigned_runs[platform === 'android' ? 'android' : 'web']); }
+
+/** Folder pengetahuan project aktif (sub: kunci PATHS.project, mis. 'builds', 'mobile_knowledge'). */
+function projectPath(root, key, platform) {
+  const ap = activeProfile(root);
+  if (!ap.alias) return null;
+  return path.join(ap.projectDir, String(PATHS.project[key]).replace('{platform}', platform || 'web'));
+}
+
+/** Urutan pencarian file uji (upload/push): test-data/files fitur -> fixtures generik. */
+function supportDirs(root, featureDir) {
+  const out = [];
+  if (featureDir) out.push(path.join(featureDir, PATHS.feature.test_files));
+  out.push(path.join(root, PATHS.fixtures));
+  return out;
+}
+
+/** Cari file uji berdasarkan nama (basename) di supportDirs; null bila tidak ada. */
+function findSupportFile(root, featureDir, name) {
+  const b = path.basename(String(name || ''));
+  if (!b) return null;
+  for (const d of supportDirs(root, featureDir)) { const f = path.join(d, b); if (fs.existsSync(f)) return f; }
+  return null;
+}
+
+/** Folder fitur aktif (QA_WORK_FEATURE) bila terdaftar, selain itu null. */
+function activeFeatureDir(root) {
+  const ap = activeProfile(root); const f = process.env.QA_WORK_FEATURE;
+  if (!ap.alias || !f) return null;
+  const d = path.join(ap.workDir, f); return fs.existsSync(d) ? d : null;
 }
 
 function readQaEnv(root) {
   const p = activeProfile(root);
   if (!p.alias) return { ...p.base };
   if (!fs.existsSync(p.secretsFile)) {
-    throw new Error(`Profil aktif ${p.alias} tidak punya file rahasia .secrets/${p.alias}.env. Salin profiles/_template/secrets.env.example lalu isi.`);
+    throw new Error(`Profil aktif ${p.alias} tidak punya file rahasia .secrets/${p.alias}.env. Salin projects/_template/secrets.env.example lalu isi.`);
   }
   return { ...p.base, ...parseEnvFile(p.secretsFile), QA_ACTIVE_PROFILE: p.alias };
 }
@@ -54,17 +115,17 @@ function featureSlug(name) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-/** Bila file berada di work/<ALIAS>/<fitur>/..., kembalikan <fitur>; selain itu null. */
+/** Bila file berada di projects/<slug>/features/<fitur>/..., kembalikan <fitur>; selain itu null. */
 function featureFromPath(root, file) {
   if (!file) return null;
-  const rel = path.relative(path.join(root, 'work'), path.resolve(root, file)).split(path.sep);
-  return rel.length >= 3 && !rel[0].startsWith('..') && !rel[1].startsWith('_') ? rel[1] : null; // folder _xxx (mis. _audit) bukan fitur
+  const rel = path.relative(path.join(root, PATHS.projects), path.resolve(root, file)).split(path.sep);
+  return rel.length >= 4 && !rel[0].startsWith('..') && !rel[0].startsWith('_') && rel[1] === PATHS.features && !rel[2].startsWith('_') ? rel[2] : null; // folder _xxx (mis. _audit) bukan fitur
 }
 
 /**
- * Lokasi folder run & laporan (Pondasi: work/<ALIAS>/<fitur>/runs|reports).
- * Fitur terdaftar bila folder work/<ALIAS>/<fitur>/ sudah ada (dibuat saat M0 Intake).
- * Fitur belum terdaftar / tanpa profil -> folder lama (legacyDir), agar alur lama tetap jalan.
+ * Lokasi folder run & laporan (projects/<slug>/features/<fitur>/runs|reports).
+ * Fitur terdaftar bila folder fitur sudah ada (dibuat saat M0 Intake).
+ * Fitur belum terdaftar / tanpa profil -> legacyDir (runner-skill/<platform>-execution/_unassigned-runs).
  * QA_WORK_FEATURE (env) memaksa slug fitur.
  */
 function resolveRunLocation(root, featureName, legacyDir, sourceFile) {
@@ -74,13 +135,13 @@ function resolveRunLocation(root, featureName, legacyDir, sourceFile) {
     const fdir = path.join(ap.workDir, slug);
     if (fs.existsSync(fdir)) {
       return { mode: 'work', alias: ap.alias, feature: slug, featureDir: fdir,
-        runsDir: path.join(fdir, 'runs'), reportsDir: path.join(fdir, 'reports') };
+        runsDir: path.join(fdir, PATHS.feature.runs), reportsDir: path.join(fdir, PATHS.feature.reports) };
     }
   }
   return { mode: 'legacy', alias: ap.alias, feature: slug || null, featureDir: null, runsDir: legacyDir, reportsDir: legacyDir };
 }
 
-/** Catat run baru di work/<ALIAS>/<fitur>/runs/index.json (hanya mode work). */
+/** Catat run baru di projects/<slug>/features/<fitur>/runs/index.json (hanya mode work). */
 function registerRun(root, loc, entry) {
   if (!loc || loc.mode !== 'work') return null;
   const f = path.join(loc.runsDir, 'index.json');
@@ -152,4 +213,4 @@ function latestPassed(root, loc, tcId) {
   return list.find(x => /^PASSED/.test(String(x.status || ''))) || null;
 }
 
-module.exports = { parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };
+module.exports = { PATHS, projectDirFor, qaPath, unassignedRunsDir, projectPath, supportDirs, findSupportFile, activeFeatureDir, parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };

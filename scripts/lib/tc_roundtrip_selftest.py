@@ -42,7 +42,7 @@ def main():
         src, xl, back = (os.path.join(d, n) for n in ('src.md', 'tc.xlsx', 'back.md'))
         open(src, 'w').write(MD)
         subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'tc_export_xlsx.py'), src, '--out', xl], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run([sys.executable, os.path.join(ROOT, '.agents', 'skills', 'browser-qa-execution', 'scripts', 'convert_to_md_testcase.py'), xl, back],
+        subprocess.run([sys.executable, os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'convert_to_md_testcase.py'), xl, back],
                        check=True, stdout=subprocess.DEVNULL)
         a, b = parse(open(src).read()), parse(open(back).read())
         ok.append(('jumlah & ID TC sama', [x['id'] for x in a] == [x['id'] for x in b]))

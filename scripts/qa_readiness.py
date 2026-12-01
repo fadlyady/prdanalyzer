@@ -4,9 +4,9 @@
 Alur kerja: analisa -> dokumen analisa -> generate test case + PASTIKAN DATA LENGKAP -> env & pendukung lengkap -> eksekusi.
 
   python3 scripts/qa_readiness.py tc  <02-testcases.md> [--mark-blocked]
-      Tahap generate test case. Mengumpulkan semua data yang dipakai TC: {{data.<set>.<field>}} (profiles/<ALIAS>/data/sets.yaml),
+      Tahap generate test case. Mengumpulkan semua data yang dipakai TC: {{data.<set>.<field>}} (projects/<slug>/data/sets.yaml),
       {{secret:KEY}} (.secrets/<ALIAS>.env — hanya NAMA key yang dicek, nilai tidak pernah dibaca ke output), {{role:x}} (USER_/PASS_),
-      dan file uji (nama file ber-ekstensi di automate-support). Output: 01-data-requirements.md di folder fitur.
+      dan file uji (nama file ber-ekstensi di test-data/files fitur atau runner-skill/testcase-support/fixtures). Output: 01-data-requirements.md di folder fitur.
       Data "Kurang" harus dilengkapi user dulu; data yang sengaja di-skip -> TC terkait diberi label BLOCKED (--mark-blocked
       menulis "Blocked by: data ..." ke TC berstatus Ready).
   python3 scripts/qa_readiness.py run <plan.json>
@@ -27,7 +27,8 @@ SECREF_RX = re.compile(r'\{\{\s*secret:([A-Z0-9_]+)')
 ROLE_RX = re.compile(r'\{\{\s*role\s*:\s*([^}]+?)\s*\}\}', re.I)
 FILE_RX = re.compile(r'\b([\w.-]+\.(?:csv|xlsx|xls|jpe?g|png|pdf|mp4|docx|txt|json))\b', re.I)
 DATE_RX = re.compile(r'\{\{\s*date:([^}]+?)\s*\}\}')
-SUPPORT_DIRS = ['browser-execution/automate-support', 'automate-support', 'mobile-execution/automate-support']
+import qa_paths  # noqa: E402  (scripts/lib sudah di sys.path)
+FEATURE_DIR = None  # diisi cmd_tc/cmd_run dari lokasi file -> file uji fitur dicari lebih dulu
 MODES = ['safe', 'ask', 'full', 'full_external']
 
 
@@ -50,7 +51,7 @@ def profile():
 
 
 def load_sets(alias):
-    p = os.path.join(ROOT, 'profiles', alias, 'data', 'sets.yaml')
+    p = qa_paths.project_path('data_sets', alias)
     if not os.path.isfile(p): return {}, p
     try:
         import yaml
@@ -75,9 +76,8 @@ def data_status(sets, dotted):
 
 
 def find_file(name):
-    for d in SUPPORT_DIRS:
-        if os.path.isfile(os.path.join(ROOT, d, os.path.basename(name))): return d
-    return None
+    f = qa_paths.find_support_file(name, FEATURE_DIR)
+    return os.path.relpath(os.path.dirname(f), ROOT) if f else None
 
 
 def tc_text(tc):
@@ -92,7 +92,8 @@ def md_table(rows, head):
 
 
 def cmd_tc(args):
-    src = os.path.abspath(args[0]); alias, env, sec_file = profile()
+    global FEATURE_DIR
+    src = os.path.abspath(args[0]); alias, env, sec_file = profile(); FEATURE_DIR = qa_paths.feature_dir_of(src)
     if not alias: sys.exit('QA_ACTIVE_PROFILE belum diset di .env.')
     sets, sets_p = load_sets(alias)
     tcs = parse(open(src, encoding='utf-8').read())
@@ -111,7 +112,7 @@ def cmd_tc(args):
             add(f'role:{r}', 'akun (.secrets)', 'Tersedia' if ok else 'Kurang', '' if ok else f'USER_{r.upper()}_n / PASS_{r.upper()}_n belum ada', tc['id'])
         for fn in sorted(set(FILE_RX.findall(txt))):
             if fn.lower().endswith(('.md', '.json')) and '/' in fn: continue
-            d = find_file(fn); add(f'file:{fn}', 'file uji', 'Tersedia' if d else 'Kurang', d or 'tidak ada di automate-support', tc['id'])
+            d = find_file(fn); add(f'file:{fn}', 'file uji', 'Tersedia' if d else 'Kurang', d or 'tidak ada di test-data/files fitur / fixtures', tc['id'])
     bad = {k: v for k, v in items.items() if v['status'] != 'Tersedia'}
     ready_ids = {t['id'] for t in tcs if (t.get('status') or '').strip().lower() in ('ready', 'siap')}
     impacted = sorted({t for v in bad.values() for t in v['tcs'] if t in ready_ids})
@@ -151,7 +152,8 @@ def node_has(mod, cwd):
 
 
 def cmd_run(args):
-    plan_p = os.path.abspath(args[0]); plan = json.load(open(plan_p, encoding='utf-8'))
+    global FEATURE_DIR
+    plan_p = os.path.abspath(args[0]); plan = json.load(open(plan_p, encoding='utf-8')); FEATURE_DIR = qa_paths.feature_dir_of(plan_p)
     alias, env, sec_file = profile(); rows = []
 
     def chk(item, ok, note='', level='Kurang'):
@@ -177,7 +179,7 @@ def cmd_run(args):
         chk(f'Key dirujuk plan: {k}', bool(env.get(k)), 'nilai tidak dibaca')
     for _, s in steps:
         if s.get('action') == 'upload' and isinstance(s.get('value'), str):
-            d = find_file(s['value']); chk(f'File upload {s["value"]}', bool(d), d or 'tidak ada di automate-support')
+            d = find_file(s['value']); chk(f'File upload {s["value"]}', bool(d), d or 'tidak ada di test-data/files fitur / fixtures')
     sys.path.insert(0, HERE)
     try:
         today = date.today()
@@ -191,10 +193,10 @@ def cmd_run(args):
     except ImportError:
         chk('PyYAML (python)', False, 'pip3 install pyyaml (harvest/hints memakai parser cadangan)', 'Peringatan')
     chk('node', bool(shutil.which('node')))
-    mcp_dir = os.path.join(ROOT, 'mcp-server-browser-qa' if (plan.get('platform') or 'web') == 'web' else 'mcp-server-mobile-qa')
+    mcp_dir = os.path.join(ROOT, 'mcp/browser-qa' if (plan.get('platform') or 'web') == 'web' else 'mcp/mobile-qa')
     chk('Modul MCP (@modelcontextprotocol/sdk)', node_has('@modelcontextprotocol/sdk/server/index.js', mcp_dir), 'npm install di folder MCP')
     if (plan.get('platform') or 'web') == 'web':
-        chk('Playwright (MCP browser)', node_has('playwright', mcp_dir), 'npm install di mcp-server-browser-qa')
+        chk('Playwright (MCP browser)', node_has('playwright', mcp_dir), 'npm install di mcp/browser-qa')
     mcp_cfg = os.path.join(ROOT, '.mcp.json')
     try: chk('.mcp.json mendaftarkan guard', 'browser-qa-guard' in open(mcp_cfg).read() or 'mobile-qa-guard' in open(mcp_cfg).read(), '.mcp.json')
     except OSError: chk('.mcp.json mendaftarkan guard', False, 'buat .mcp.json')

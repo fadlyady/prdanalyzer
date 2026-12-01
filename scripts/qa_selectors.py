@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Registry selector per aplikasi (qa-selectors/v1).
 
-Knowledge selector disimpan per ALIAS supaya run berikutnya tidak menebak ulang:
-  profiles/<ALIAS>/knowledge/<platform>/selectors/registry.json  (sumber kebenaran, dibaca mesin)
-  profiles/<ALIAS>/knowledge/<platform>/selectors/SELECTORS.md   (tampilan manusia, hasil `render`)
+Knowledge selector disimpan per project supaya run berikutnya tidak menebak ulang:
+  projects/<slug>/knowledge/<platform>/selectors/_index.json        aturan pemanggilan, pola UI, flows, isu (mesin)
+  projects/<slug>/knowledge/<platform>/selectors/pages/<page>.json  satu file per halaman/layar (mesin)
+  projects/<slug>/knowledge/<platform>/selectors/SELECTORS.md       tampilan manusia (hasil `render`)
+  registry.json lama (satu file) masih dibaca; simpan berikutnya otomatis dipecah per halaman.
 
 Perintah:
   lookup   --alias A [--page /path] [--q kata]       cari target siap pakai untuk menyusun plan
@@ -14,30 +16,28 @@ Perintah:
   validate --alias A                                  skema + larangan host/URL/nomor/email
 
 Aturan: tidak ada host/URL lengkap, kredensial, atau nomor asli di registry. Nilai data
-ditulis sebagai {{data.<set>.<field>}} (resolve dari profiles/<ALIAS>/data/sets.yaml).
+ditulis sebagai {{data.<set>.<field>}} (resolve dari projects/<slug>/data/sets.yaml).
 """
 import argparse, json, re, sys, datetime, pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'scripts' / 'lib'))
+import qa_paths  # noqa: E402
 CONF_ORDER = {'verified': 0, 'probed': 1, 'inspected': 2, 'candidate': 3, 'stale': 4}
 
 
 def reg_path(alias, platform='web'):
-    return ROOT / 'profiles' / alias / 'knowledge' / platform / 'selectors' / 'registry.json'
+    """Path _index.json registry (folder selectors/ = parent)."""
+    return pathlib.Path(qa_paths.selectors_dir(alias, platform)) / '_index.json'
 
 
 def load_reg(alias, platform='web'):
     p = reg_path(alias, platform)
-    if not p.exists():
-        return p, {'schema': 'qa-selectors/v1', 'alias': alias, 'platform': platform, 'updated_at': None,
-                   'call_rules': [], 'ui_patterns': {}, 'pages': {}, 'flows': {}, 'known_issues': []}
-    return p, json.loads(p.read_text())
+    return p, qa_paths.load_registry(str(p.parent), alias, platform)
 
 
 def save_reg(p, reg):
-    reg['updated_at'] = datetime.datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(reg, ensure_ascii=False, indent=2) + '\n')
+    qa_paths.save_registry(str(p.parent), reg)
 
 
 def _mini_yaml(text):
@@ -61,7 +61,7 @@ def _mini_yaml(text):
 
 
 def load_sets(alias, env='staging'):
-    f = ROOT / 'profiles' / alias / 'data' / 'sets.yaml'
+    f = pathlib.Path(qa_paths.project_path('data_sets', alias))
     if not f.exists():
         return {}
     text = f.read_text()
@@ -318,7 +318,7 @@ def cmd_harvest(a):
 def cmd_render(a):
     p, reg = load_reg(a.alias, a.platform)
     out = [f"# Knowledge selector {reg['alias']} ({reg['platform']})", '',
-           f"> Dihasilkan dari `registry.json` oleh `scripts/qa_selectors.py render` ({reg.get('updated_at')}). Jangan edit file ini; edit registry lalu render ulang.", '',
+           f"> Dihasilkan dari `_index.json` + `pages/*.json` oleh `scripts/qa_selectors.py render` ({reg.get('updated_at')}). Jangan edit file ini; edit registry (pages/<page>.json) lalu render ulang.", '',
            'Tingkat keyakinan: **verified** = DONE di run ber-guard · **probed** = unik (1 elemen terlihat) saat probe read-only lewat guard · **inspected** = dilihat saat inspeksi read-only, belum pernah dijalankan · **candidate** = usulan · **stale** = gagal di run terakhir.', '',
            '## Aturan pemanggilan', '']
     out += [f'{i}. {r}' for i, r in enumerate(reg.get('call_rules', []), 1)]

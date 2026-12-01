@@ -7,7 +7,7 @@ Deteksi:
   verdict_mismatch   verdict tertulis berbeda dengan hitung ulang modul tunggal scripts/lib/verdict.py
                      (FAILED tanpa failure_category dianggap product; prioritas kosong dianggap P1)
 
-Hasil: work/<ALIAS>/_audit/report-audit-<tanggal>.json & .md (lokal, tidak di-commit) dan penanda "audit" pada entri
+Hasil: projects/<slug>/features/_audit/report-audit-<tanggal>.json & .md (lokal, tidak di-commit) dan penanda "audit" pada entri
 runs/index.json fitur terkait. Laporan lama tidak diubah; buat ulang lewat review (scripts/qa_review.py).
 
 Pemakaian: python3 scripts/qa_audit_reports.py [--no-index]
@@ -39,8 +39,8 @@ DOCX_DEFAULT = [  # generate_docx_report lama — diisi bila exploratory_scenari
     'Modal tertutup dengan mulus tanpa memicu aksi form submit',
     'Session tetap valid dan data sinkron dengan benar',
 ]
-RUN_ROOTS = ['browser-execution/automate-result', 'mobile-execution/automate-result', 'work/*/*/runs']
-REPORT_ROOTS = ['browser-execution/automate-result', 'mobile-execution/automate-result', 'work/*/*/reports', 'work/*/*/runs/*']
+RUN_ROOTS = ['runner-skill/browser-execution/_unassigned-runs', 'runner-skill/mobile-execution/_unassigned-runs', 'projects/*/features/*/runs']
+REPORT_ROOTS = ['runner-skill/browser-execution/_unassigned-runs', 'runner-skill/mobile-execution/_unassigned-runs', 'projects/*/features/*/reports', 'projects/*/features/*/runs/*']
 
 
 def rel(p):
@@ -108,7 +108,8 @@ def main():
         alias = json.loads(subprocess.run([sys.executable, os.path.join(HERE, 'qa_feature.py'), 'where'], capture_output=True, text=True).stdout)['alias']
     except Exception:  # noqa: BLE001
         alias = 'UNKNOWN'
-    out_dir = os.path.join(ROOT, 'work', alias, '_audit')
+    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
+    out_dir = os.path.join(qa_paths.features_dir(alias), '_audit')
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d')
     summary = {
@@ -144,7 +145,7 @@ def main():
     if '--no-index' not in sys.argv:
         flagged = {r['run']: r['issues'] for r in run_res if r['issues']}
         rep_flag = {r['report']: r['issues'] for r in rep_res if r['issues']}
-        for idx in glob.glob(os.path.join(ROOT, 'work', '*', '*', 'runs', 'index.json')):
+        for idx in glob.glob(os.path.join(ROOT, 'projects', '*', 'features', '*', 'runs', 'index.json')):
             d = json.load(open(idx, encoding='utf-8'))
             changed = False
             for e in d.get('runs', []):

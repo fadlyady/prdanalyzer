@@ -312,9 +312,9 @@ async function takeScreenshot(target = '0', outputFilename = 'browser_snapshot.p
   const browser = await getBrowser();
   const page = await getTargetPage(browser, target);
 
-  const primaryOutDir = path.resolve(__dirname, '../doc-analyzer/result-testcase/browser_inspections');
-  const fallbackOutDir = path.resolve(__dirname, '../result-testcase/browser_inspections');
-  const outDir = fs.existsSync(path.resolve(__dirname, '../doc-analyzer')) ? primaryOutDir : fallbackOutDir;
+  // project aktif -> projects/<slug>/knowledge/web/browser_inspections; tanpa project -> runner-skill/browser-execution/_unassigned-runs
+  const QA = require(path.resolve(__dirname, 'lib', 'qa-env.cjs')); const ROOT_ = path.resolve(__dirname, '..');
+  const outDir = path.join(QA.projectPath(ROOT_, 'knowledge') ? path.join(QA.projectPath(ROOT_, 'knowledge'), 'web') : QA.unassignedRunsDir(ROOT_, 'web'), 'browser_inspections');
   if (!fs.existsSync(outDir)) {
     fs.mkdirSync(outDir, { recursive: true });
   }
