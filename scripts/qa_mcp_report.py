@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict, verdict_summary  # noqa: E402
 
-GEN = os.path.join(ROOT, '.agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
+GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 
 
 def load(p, default=None):
@@ -31,7 +31,7 @@ def canon(o):
 
 
 def verify_chain(path):
-    """Rantai hash log .jsonl (sama dengan mcp-server-browser-qa/src/audit.js). File lama tanpa hash = 'unchained'."""
+    """Rantai hash log .jsonl (sama dengan mcp/browser-qa/src/audit.js). File lama tanpa hash = 'unchained'."""
     if not os.path.exists(path):
         return {'ok': True, 'entries': 0, 'missing': True}
     lines = [l for l in open(path, encoding='utf-8').read().split('\n') if l.strip()]

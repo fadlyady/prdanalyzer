@@ -1,0 +1,42 @@
+{
+  "_doc": "Satu-satunya peta lokasi folder. Dibaca scripts/lib/qa-env.cjs (Node) dan scripts/lib/qa_paths.py (Python). Ubah struktur folder di sini saja.",
+  "projects": "projects",
+  "project_files": ["project.yaml", "profile.yaml"],
+  "project_registry": "projects/_registry.yaml",
+  "project_template": "projects/_template",
+  "feature_template": "projects/_template/features/_feature",
+  "features": "features",
+  "secrets": ".secrets",
+  "project": {
+    "context": "context",
+    "data_sets": "data/sets.yaml",
+    "knowledge": "knowledge",
+    "selectors": "knowledge/{platform}/selectors",
+    "mobile_knowledge": "knowledge/mobile",
+    "mobile_probes": "knowledge/mobile/probe-results",
+    "builds": "builds",
+    "learnings": "learnings.md"
+  },
+  "feature": {
+    "test_files": "test-data/files",
+    "runs": "runs",
+    "reports": "reports",
+    "plans": "plans"
+  },
+  "fixtures": "runner-skill/testcase-support/fixtures",
+  "unassigned_runs": {
+    "web": "runner-skill/browser-execution/_unassigned-runs",
+    "android": "runner-skill/mobile-execution/_unassigned-runs"
+  },
+  "mobile_system_knowledge": "runner-skill/mobile-execution/system-knowledge",
+  "inbox": "runner-skill/doc-analyzer/inbox",
+  "master_context": "runner-skill/doc-analyzer/master-context",
+  "review_templates": "runner-skill/doc-analyzer/review-templates",
+  "agents": "agents",
+  "mcp": {
+    "browser": "mcp/browser-qa",
+    "mobile": "mcp/mobile-qa",
+    "database": "mcp/database-qa",
+    "mobile_probe": "mcp/mobile-probe"
+  }
+}

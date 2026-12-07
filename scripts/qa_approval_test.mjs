@@ -3,7 +3,7 @@
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { ApprovalBroker } from '../mcp-server-browser-qa/src/approval.js';
+import { ApprovalBroker } from '../mcp/browser-qa/src/approval.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const env = createRequire(import.meta.url)('./lib/qa-env.cjs').readQaEnv(ROOT);
 const b = new ApprovalBroker(env);

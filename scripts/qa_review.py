@@ -24,7 +24,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict, verdict_summary  # noqa: E402
 
-GEN = os.path.join(ROOT, '.agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
+GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 
 
 def load(p):
@@ -111,7 +111,7 @@ def main():
     json.dump(review, open(rv, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     json.dump(data, open(rd, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
 
-    # laporan baru di reports/ fitur (bila run berada di work/<ALIAS>/<fitur>/runs/), selain itu di folder run
+    # laporan baru di reports/ fitur (bila run berada di projects/<slug>/features/<fitur>/runs/), selain itu di folder run
     parent = os.path.dirname(run)
     rep_dir = os.path.join(os.path.dirname(parent), 'reports') if os.path.basename(parent) == 'runs' else run
     os.makedirs(rep_dir, exist_ok=True)

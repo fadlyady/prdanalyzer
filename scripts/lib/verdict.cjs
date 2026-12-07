@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Modul verdict tunggal (JS) — implementasi .agents/shared/standards/status-verdict-evidence.md §1 & §3.
+ * Modul verdict tunggal (JS) — implementasi agents/shared/standards/status-verdict-evidence.md §1 & §3.
  * Kembaran Python: scripts/lib/verdict.py. Keduanya diuji dengan vektor yang sama: scripts/lib/verdict_cases.json.
  *
  * computeVerdict({ results, risks?, reviewed? })

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ringkasan fitur gabungan semua run (1 run = 1 role) -> satu status per TC & satu verdict fitur.
 
-  python3 scripts/qa_feature_summary.py <work/<ALIAS>/<fitur> | <fitur>> [--no-docx]
+  python3 scripts/qa_feature_summary.py <projects/<slug>/features/<fitur> | <fitur>> [--no-docx]
 
 Aturan (keputusan user 27 Nov 2026):
   - Setiap run hanya satu role. TC yang menyebut beberapa role (skenario sama) harus lolos di SETIAP role (dan platform) itu.
@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(HERE, 'lib'))
 from tc_parser import parse, roles_of, not_ready_reason  # noqa: E402
 from verdict import compute_verdict, verdict_summary, norm_status  # noqa: E402
 
-GEN = os.path.join(ROOT, '.agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
+GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 RANK = {'FAILED': 6, 'BLOCKED': 5, 'PARTIAL': 4, 'SKIP': 3, 'PASSED_LOW': 2, 'PASSED': 1, 'UNKNOWN': 5}
 EXEC_PLATFORMS = ('web', 'android')
 
@@ -43,7 +43,8 @@ def feature_dir(arg):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):
                 alias = line.split('=', 1)[1].strip().strip('"\'')
     alias = os.environ.get('QA_ACTIVE_PROFILE') or alias
-    cand = os.path.join(ROOT, 'work', alias or '', arg)
+    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
+    cand = os.path.join(qa_paths.features_dir(alias) or '', arg) if alias else ''
     if alias and os.path.isdir(cand):
         return cand
     sys.exit(f'Folder fitur tidak ditemukan: {arg}')

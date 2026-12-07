@@ -1,6 +1,6 @@
 """Modul verdict tunggal (Python) — kembaran scripts/lib/verdict.cjs.
 
-Implementasi .agents/shared/standards/status-verdict-evidence.md §1 & §3. Diuji dengan scripts/lib/verdict_cases.json.
+Implementasi agents/shared/standards/status-verdict-evidence.md §1 & §3. Diuji dengan scripts/lib/verdict_cases.json.
 """
 import re
 
