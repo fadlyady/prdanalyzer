@@ -44,7 +44,7 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 - **Role**: {{role:buyer}}
 - **Blocked by**: —
 - **Test data**: {{data.buyer_balance_ok}}, {{data.product_a}}
-- **Exec class**: core | **Integrasi**: payment-gateway | **Mode**: auto
+- **Exec class**: core (alasan: pembayaran adalah inti alur checkout) | **Integrasi**: payment-gateway | **Mode**: auto
 - **Setup group**: SG-01 saldo cukup
 - **Resources**: saldo:1@buyer
 - **Precondition**:
