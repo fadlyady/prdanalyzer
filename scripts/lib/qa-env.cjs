@@ -176,7 +176,9 @@ function registerRun(root, loc, entry) {
   let idx = { alias: loc.alias, feature: loc.feature, runs: [] };
   if (fs.existsSync(f)) { try { idx = JSON.parse(fs.readFileSync(f, 'utf-8')); } catch (e) { /* index rusak -> buat ulang */ } }
   idx.runs = idx.runs || [];
-  const rec = { ...entry, path: entry.path ? path.relative(dataRoot(root), path.resolve(root, entry.path)) : undefined, registered_at: new Date().toISOString() };
+  const rec = { ...entry, registered_at: new Date().toISOString() };
+  if (entry.path) rec.path = path.relative(dataRoot(root), path.resolve(root, entry.path));
+  else delete rec.path; // pembaruan entri (mis. qa_review) tidak boleh menghapus path yang sudah ada
   const i = idx.runs.findIndex(r => r.run_id === rec.run_id);
   if (i >= 0) idx.runs[i] = { ...idx.runs[i], ...rec }; else idx.runs.push(rec);
   fs.writeFileSync(f, JSON.stringify(idx, null, 2));

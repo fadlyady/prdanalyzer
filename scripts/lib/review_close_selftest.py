@@ -42,5 +42,13 @@ open(md, 'w').write('# Analisa\n\nStatus template Meta: [Draft] -> Approved\n')
 r = subprocess.run([sys.executable, os.path.join(S, 'md_to_pdf.py'), md, os.path.join(TMP, 'a.pdf'), '--no-calc'], capture_output=True, text=True, env=env)
 ok(r.returncode == 0 and os.path.exists(os.path.join(TMP, 'a.pdf')), 'teks "[Draft]" biasa (status Meta) tidak dianggap DRAFT')
 
+# registerRun: pembaruan entri (qa_review) tidak menghapus path (bug ditemukan simulasi F3)
+node = ("const Q=require(process.argv[1]);const L={mode:'work',runsDir:process.argv[2],alias:'A',feature:'f'};"
+        "Q.registerRun(process.argv[3],L,{run_id:'r1',path:process.argv[2]+'/r1'});Q.registerRun(process.argv[3],L,{run_id:'r1',review_status:'REVIEWED'});")
+rdir = os.path.join(TMP, 'projects', 'demo', 'features', 'f', 'runs')
+subprocess.run(['node', '-e', node, os.path.join(ROOT, 'scripts', 'lib', 'qa-env.cjs'), rdir, ROOT], env=env, check=True)
+e = json.load(open(os.path.join(rdir, 'index.json')))['runs'][0]
+ok(e.get('path') and e.get('review_status') == 'REVIEWED', 'registerRun: update review mempertahankan path run di index')
+
 print(f'\n{P} PASS, {F} FAIL')
 sys.exit(1 if F else 0)
