@@ -434,6 +434,11 @@ def wave_stats(P, latest=None):
     return out
 
 
+def num(v):
+    """25000000 -> '25.000.000'; 3.0 -> '3'."""
+    return f'{v:,.0f}'.replace(',', '.') if abs(v) >= 10000 else f'{v:g}'
+
+
 def fmt_min(m):
     m = int(math.ceil(m or 0))
     return f'{m} mnt' if m < 60 else f'{m // 60} j {m % 60:02d} mnt'

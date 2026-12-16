@@ -143,7 +143,7 @@ def write_md(path, fname, plan, o, latest, project):
         rs = [r for r in plan.rows if r['day'] == d['day']]
         waves = sorted({r['wave'] for r in rs}); sess = sorted({r['session'] for r in rs})
         L.append(f"| {d['day']} | {', '.join(waves)} | {'<br>'.join(sess)} | {len(rs)} | {XP.fmt_min(d['minutes'])} | "
-                 + (', '.join(f'{k}={v:g}' for k, v in sorted(d['usage'].items())) or '—') + ' |')
+                 + (', '.join(f'{k}={XP.num(v)}' for k, v in sorted(d['usage'].items())) or '—') + ' |')
     L += ['', '## Urutan eksekusi', '', '| # | Wave | Hari | Sesi | TC | Prio | Kelas | Mode | Est | Catatan |',
           '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |']
     for r in plan.rows:
@@ -232,7 +232,7 @@ def write_xlsx(path, fname, plan, o, latest, hist, project):
     for d in plan.days:
         rs = [r for r in plan.rows if r['day'] == d['day']]
         ws.append([d['day'], ', '.join(sorted({r['wave'] for r in rs})) + ' — ' + '; '.join(sorted({r['session'] for r in rs})), len(rs),
-                   XP.fmt_min(d['minutes']), ', '.join(f'{k}={v2:g}' for k, v2 in sorted(d['usage'].items())) or '—'])
+                   XP.fmt_min(d['minutes']), ', '.join(f'{k}={XP.num(v2)}' for k, v2 in sorted(d['usage'].items())) or '—'])
         ws.cell(ws.max_row, 2).alignment = Alignment(wrap_text=True)
     if plan.errors or plan.warnings or plan.shifts:
         ws.append([]); ws.append(['Hasil check & pergeseran']); ws.cell(ws.max_row, 1).font = B
