@@ -13,7 +13,7 @@ yang dioper lewat chat.
 | `data_req` | `01-data-requirements.md` | A (`qa_readiness.py tc`) | user, A | — |
 | `testcases_md` | `02-testcases.md` | A (M2) — **kanonik** | A, B (plan, parser), laporan | `standards/testcase.md` + `tc_parser.py` |
 | `testcases_xlsx` | `02-testcases.xlsx` | A (`tc_template.py export`) | manusia, TMS | template + `template.map.yaml` (`tc_template.py verify`) |
-| `readiness` | `02-readiness.md` | B (`qa_readiness.py run`) | user | — |
+| `readiness` | `plans/<plan>.readiness.md` (satu per plan; fitur lama: `02-readiness.md`) | B (`qa_readiness.py run`) | user | — |
 | `exec_plan_md` / `exec_plan_xlsx` | `03-execution-plan.md/.xlsx` | A (`qa_exec_plan.py build`) | tester manual, B (`qa_plan.py init --wave`) | `standards/execution-plan.md` (`check`) |
 | — | `plans/*.plan.json` | B (M3b) | engine, runner | `qa-plan/v1` + `qa_plan.py validate` |
 | — | `runs/<run>/run_results.json`, `report_data.json` | engine, runner, `qa_manual_results.py` | review, laporan, ringkasan | `standards/status-verdict-evidence.md` |

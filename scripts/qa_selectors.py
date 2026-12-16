@@ -16,6 +16,7 @@ Perintah:
   sync-mobile --alias A                               UI knowledge mobile (ui-knowledge.json) -> registry knowledge/mobile/selectors
   coverage --alias A --plan <plan.json>               cakupan target plan di registry (dipakai gerbang qa_plan.py ready)
   validate --alias A                                  skema + larangan host/URL/nomor/email
+  testid-request --alias A [--platform web]          daftar elemen tanpa data-testid/id stabil -> permintaan ke dev (testid-requests.md)
 
 Aturan: tidak ada host/URL lengkap, kredensial, atau nomor asli di registry. Nilai data
 ditulis sebagai {{data.<set>.<field>}} (resolve dari projects/<slug>/data/sets.yaml).
@@ -487,10 +488,48 @@ def cmd_sync_mobile(a):
     print(f'sync-mobile: {added} entri dari ui-knowledge -> {p.parent.relative_to(ROOT)} ({len(pages)} layar). Jalankan render lalu validate --platform android.')
 
 
+TESTID_RX = re.compile(r'data-testid|testid|data-test|resource-id|accessibility', re.I)
+
+
+def cmd_testid_request(a):
+    """Elemen registry yang ditemukan lewat teks/posisi/placeholder (rapuh, rawan LOW CONFIDENCE) -> permintaan data-testid ke dev."""
+    _, reg = load_reg(a.alias, a.platform)
+    rows = []
+    for pk, ek, page, el in iter_elements(reg):
+        tgt = el.get('target') or {}
+        flat = json.dumps(tgt, ensure_ascii=False)
+        if TESTID_RX.search(flat) or 'id' in tgt or 'resourceId' in tgt:
+            continue
+        risk = []
+        if any(k in tgt for k in ('position', 'near', 'index', 'nth')):
+            risk.append('posisi/urutan')
+        if 'text' in tgt and not tgt.get('exact'):
+            risk.append('teks tanpa exact')
+        if (el.get('failures') or 0) > 0:
+            risk.append(f"gagal {el['failures']}x")
+        if el.get('confidence') not in ('verified',):
+            risk.append(f"keyakinan {el.get('confidence') or '-'}")
+        if el.get('mutation'):
+            risk.append('aksi mutasi')
+        prio = 'Tinggi' if (el.get('mutation') or (el.get('failures') or 0) or any(r.startswith('posisi') for r in risk)) else ('Sedang' if risk else 'Rendah')
+        rows.append((prio, pk, ek, el.get('label') or '-', flat[:90], ', '.join(risk) or 'teks/placeholder saja', f"{slug(pk)}-{slug(ek)}"))
+    order = {'Tinggi': 0, 'Sedang': 1, 'Rendah': 2}
+    rows.sort(key=lambda r: (order[r[0]], r[1], r[2]))
+    out = reg_path(a.alias, a.platform).parent / 'testid-requests.md'
+    L = [f'# Permintaan data-testid untuk dev ({a.platform})', '',
+         f'_Dibuat `qa_selectors.py testid-request` {datetime.datetime.now():%Y-%m-%d %H:%M}. Elemen berikut ditemukan otomasi lewat teks/placeholder/posisi; '
+         'atribut `data-testid` stabil membuat asersi lebih kuat (mengurangi PASSED LOW CONFIDENCE) dan mencegah salah klik saat UI berubah._', '',
+         f'Ringkasan: Tinggi {sum(r[0] == "Tinggi" for r in rows)} · Sedang {sum(r[0] == "Sedang" for r in rows)} · Rendah {sum(r[0] == "Rendah" for r in rows)}', '',
+         '| Prioritas | Halaman | Elemen | Label | Target sekarang | Alasan | Usulan data-testid |', '| --- | --- | --- | --- | --- | --- | --- |']
+    L += [f'| {p} | {pk} | {ek} | {lb} | `{tg}` | {why} | `{sug}` |' for p, pk, ek, lb, tg, why, sug in rows]
+    out.write_text('\n'.join(L) + '\n', encoding='utf-8')
+    print(f'{len(rows)} elemen tanpa data-testid -> {out.relative_to(qa_paths.DATA_ROOT) if str(out).startswith(str(qa_paths.DATA_ROOT)) else out}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest='cmd', required=True)
-    for name in ('lookup', 'hints', 'harvest', 'harvest-probe', 'render', 'validate', 'coverage', 'sync-mobile'):
+    for name in ('lookup', 'hints', 'harvest', 'harvest-probe', 'render', 'validate', 'coverage', 'sync-mobile', 'testid-request'):
         s = sp.add_parser(name)
         s.add_argument('--alias', required=True)
         s.add_argument('--platform', default='web')

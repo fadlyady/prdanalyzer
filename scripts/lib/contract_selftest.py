@@ -126,7 +126,7 @@ try:
 
     # ---- readiness sebelum eksekusi ----
     code, out = run('scripts/qa_readiness.py', 'run', pf)
-    rd = open(_art('feat', 'readiness'), encoding='utf-8').read()
+    rd = open(pf[:-5] + '.readiness.md' if pf.endswith('.json') else pf + '.readiness.md', encoding='utf-8').read()
     ok('Kredensial role owner' in rd and 'Key dirujuk plan: QA_TEST_RECIPIENTS' in rd and 'Penerima data uji' in rd and 'Tanggal {{date:+35d' in rd and 'Senin' not in 'x',
        f'readiness run: kredensial, key dirujuk, penerima, pratinjau tanggal ({out.strip()[:80]})')
     if os.environ.get('CT_DEBUG'): print(rd)

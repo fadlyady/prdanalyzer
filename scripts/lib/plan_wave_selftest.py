@@ -32,6 +32,13 @@ try:
     out4 = os.path.join(TMP, 'p4.json'); run('--day', '1', '--out', out4); p4 = json.load(open(out4))
     ok([t['id'] for t in p4['testcases']] == ['WEB-X-POS-002', 'WEB-X-POS-004', 'WEB-X-POS-003'] and any('hari 2' in n['reason'] for n in p4['not_in_scope']),
        '--day 1: TC hari lain NOT IN SCOPE; TC tanpa info hari tetap ikut')
+    # lint kualitas plan (CS-33)
+    p2['testcases'][0]['steps'] = [{'id': 'S1', 'tcStep': 1, 'action': 'click', 'target': {'text': 'Hapus'}, 'mutation': {'category': 'delete', 'record': 'QAAUTO x'}},
+                                   {'id': 'S2', 'tcStep': 1, 'action': 'click', 'target': {'text': 'Lihat detail'}}]
+    json.dump(p2, open(out2, 'w'))
+    v = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_plan.py'), 'validate', out2], capture_output=True, text=True, env=env).stdout
+    ok('tidak ada check di plan' in v, 'lint: TC P2 tanpa check diberi peringatan LOW CONFIDENCE')
+    ok('biasanya memunculkan dialog konfirmasi' in v, 'lint: delete tanpa langkah konfirmasi berikutnya diberi peringatan')
     open(md, 'a').write(tc(5, ''))
     out3 = os.path.join(TMP, 'p3.json'); run('--out', out3); p3 = json.load(open(out3))
     ok([t['id'] for t in p3['testcases']][:2] == ['WEB-X-POS-001', 'WEB-X-POS-002'], 'TC tanpa baris Eksekusi (data lama): urutan file dipertahankan')

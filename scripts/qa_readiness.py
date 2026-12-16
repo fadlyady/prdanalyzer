@@ -15,7 +15,7 @@ Alur kerja: analisa -> dokumen analisa -> generate test case + PASTIKAN DATA LEN
       Sebelum eksekusi. Cek env & pendukung: key .secrets (URL target, kredensial role, reviewer, saluran persetujuan, batas mode,
       penerima bila ada kirim/broadcast, key yang dirujuk plan), file upload, rujukan tanggal, dependensi lokal (PyYAML, node,
       modul MCP), konfigurasi MCP, target selector yang belum terbukti (perlu probe), data terjadwal tanpa teardown.
-      Output: 02-readiness.md di folder fitur. Exit 1 bila ada yang "Kurang".
+      Output: plans/<plan>.readiness.md (satu per plan, tidak saling menimpa). Exit 1 bila ada yang "Kurang".
 """
 import json, os, re, shutil, subprocess, sys
 from datetime import date, datetime
@@ -277,7 +277,8 @@ def cmd_run(args):
         rows.append(['Registry selector', 'Peringatan', str(e)[:80]])
     rows.append([f'Target belum terbukti guard (perlu probe)', 'Info' if not probe else 'Perlu probe', f'{len(probe)} langkah'])
     feat_dir = os.path.dirname(os.path.dirname(plan_p)) if os.path.basename(os.path.dirname(plan_p)) == 'plans' else os.path.dirname(plan_p)
-    out = qa_paths.artifact(feat_dir, 'readiness')
+    # satu laporan per plan (di samping plan) agar readiness plan lain tidak tertimpa (CS-33)
+    out = (re.sub(r'\.json$', '', plan_p) + '.readiness.md') if os.path.basename(os.path.dirname(plan_p)) == 'plans' else qa_paths.artifact(feat_dir, 'readiness')
     kurang = [r for r in rows if r[1] == 'Kurang']
     md = [f'# Readiness eksekusi — {plan.get("feature")} ({plan.get("platform") or "web"}, role {plan.get("role")})', '',
           f'> Dibuat `scripts/qa_readiness.py run` {datetime.now():%Y-%m-%d %H:%M} untuk `{os.path.relpath(plan_p, ROOT)}` (profil {alias}). Hanya nama key .secrets yang dicek.', '',

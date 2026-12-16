@@ -407,10 +407,48 @@ def validate(plan_path):
              for s in c.get('steps') or [] if isinstance(s, dict) and (s.get('mutation') or {}).get('lifecycle') == 'scheduled' and not (s.get('mutation') or {}).get('keep')]
     if sched and not plan.get('teardown'):
         warns.append(f'{len(sched)} data terjadwal tanpa teardown (keputusan user: nonaktifkan di akhir run) — jalankan: python3 scripts/qa_plan.py add-teardown {rel(plan_path)}')
+    extra_lints(plan, src_map, platform, errs, warns)
     if platform == 'android':
         for f in plan.get('supportFiles') or []:
             if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file (dicari di test-data/files fitur lalu runner-skill/testcase-support/fixtures/)')
     return plan, errs, warns
+
+
+CONFIRM_RX = re.compile(r'\b(ya|hapus|konfirmasi|lanjut|ok|setuju|yes|confirm|delete|nonaktifkan|tutup)\b', re.I)
+
+
+def extra_lints(plan, src_map, platform, errs, warns):
+    """Lint kualitas plan (CS-33): akun ambigu, P1/P2 tanpa asersi, aksi berdialog tanpa konfirmasi, manual tanpa instruksi."""
+    role = str(plan.get('role') or '').lower()
+    try:
+        alias = secrets_env()[0]
+        pdir = qa_paths.project_dir(alias) if alias else None
+        import exec_plan as XP  # noqa: E402
+        proj = XP.read_yaml(os.path.join(pdir, 'project.yaml')) if pdir else {}
+    except Exception:  # noqa: BLE001
+        proj = {}
+    accs = (((proj.get('roles') or {}).get(role) or {}).get('accounts')) or []
+    mapped = ((proj.get('platform_accounts') or {}).get(platform) or {}).get(role)
+    if len(accs) > 1 and not plan.get('account') and not mapped:
+        warns.append(f'role {role} punya {len(accs)} akun ({", ".join(accs)}) tetapi plan tanpa "account" dan project.yaml › platform_accounts.{platform}.{role} kosong — runner akan berhenti meminta pilihan akun')
+    for c in plan.get('testcases') or []:
+        if not isinstance(c, dict) or c.get('charterSlot') or c.get('setupRef'):
+            continue
+        steps = list(iter_steps(c.get('steps')))
+        prio = str(c.get('priority') or '')[:2].upper()
+        if platform == 'web' and prio in ('P1', 'P2') and steps and not any((s or {}).get('check') for s in steps):
+            warns.append(f"{c.get('id')} ({prio}): tidak ada check di plan — hasil maksimal PASSED (LOW CONFIDENCE); tambahkan asersi teks/ID untuk expected utama")
+        for i, s in enumerate(steps):
+            if not isinstance(s, dict):
+                continue
+            cat = (s.get('mutation') or {}).get('category')
+            if platform == 'web' and cat in ('delete', 'state_change'):
+                nxt = steps[i + 1] if i + 1 < len(steps) else {}
+                txt = json.dumps((nxt or {}).get('target') or {}, ensure_ascii=False) + ' ' + str((nxt or {}).get('desc') or '')
+                if not CONFIRM_RX.search(txt):
+                    warns.append(f"{c.get('id')}/{s.get('id')}: {cat} biasanya memunculkan dialog konfirmasi — langkah berikutnya bukan klik konfirmasi/tutup (risiko blocked-by-overlay)")
+            if 'manual' in s and not str(s.get('manual') or '').strip():
+                errs.append(f"{c.get('id')}/{s.get('id')}: langkah manual tanpa instruksi — tulis apa yang dilakukan & dilihat penguji")
 
 
 def summary(plan):
