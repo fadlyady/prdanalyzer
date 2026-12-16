@@ -21,6 +21,12 @@ def run(*args):
 
 
 created = []
+
+
+def _art(feat, key):
+    """Path artefak fitur uji lewat qa_paths (nama berprefiks, D-028)."""
+    sys.path.insert(0, HERE); import qa_paths as _Q  # noqa: E402
+    return _Q.artifact(os.path.join(DROOT, 'projects', ALIAS, 'features', feat), key)
 def mk(path, text):
     full = os.path.join(DROOT, path); os.makedirs(os.path.dirname(full), exist_ok=True)
     open(full, 'w', encoding='utf-8').write(text); created.append(full); return full
@@ -66,7 +72,7 @@ tc_md = mk(f'projects/{ALIAS}/features/feat/02-testcases.md', """# TC
 try:
     # ---- readiness tahap TC ----
     code, out = run('scripts/qa_readiness.py', 'tc', tc_md)
-    req = open(os.path.join(DROOT, f'projects/{ALIAS}/features/feat/01-data-requirements.md'), encoding='utf-8').read()
+    req = open(_art('feat', 'data_req'), encoding='utf-8').read()
     ok(code == 1 and 'Kurang' in req and 'Di-skip' in req and 'ct_tidak_ada.csv' in req, f'readiness tc: data kurang/di-skip/file hilang terdeteksi ({out.strip()[:90]})')
     ok('628999000111' not in req and 'Andi Uji Coba' not in req, 'readiness tc: nilai .secrets tidak ditulis ke laporan')
     run('scripts/qa_readiness.py', 'tc', tc_md, '--mark-blocked')
@@ -120,7 +126,7 @@ try:
 
     # ---- readiness sebelum eksekusi ----
     code, out = run('scripts/qa_readiness.py', 'run', pf)
-    rd = open(os.path.join(DROOT, f'projects/{ALIAS}/features/feat/02-readiness.md'), encoding='utf-8').read()
+    rd = open(_art('feat', 'readiness'), encoding='utf-8').read()
     ok('Kredensial role owner' in rd and 'Key dirujuk plan: QA_TEST_RECIPIENTS' in rd and 'Penerima data uji' in rd and 'Tanggal {{date:+35d' in rd and 'Senin' not in 'x',
        f'readiness run: kredensial, key dirujuk, penerima, pratinjau tanggal ({out.strip()[:80]})')
     if os.environ.get('CT_DEBUG'): print(rd)
@@ -149,7 +155,7 @@ try:
     ok(s_feat['ct']['kosong']['value'] == 'Nilai fitur' and s_feat['ct']['ada']['value'] == 'Nilai A' and s_feat['ft']['baru']['value'] == 'X' and len(files) == 2,
        'overlay data: nilai fitur menimpa project, key project lain tetap, key baru fitur ikut')
     code, out = run('scripts/qa_readiness.py', 'tc', tc_md)
-    req = open(os.path.join(DROOT, f'projects/{ALIAS}/features/feat/01-data-requirements.md'), encoding='utf-8').read()
+    req = open(_art('feat', 'data_req'), encoding='utf-8').read()
     ok('test-data/sets.yaml' in req, 'readiness tc: laporan menyebut file overlay fitur sebagai sumber data')
     # ---- perbaikan 2026-12-09: mark-blocked per blok TC, idempoten; placeholder .secrets = Kurang; marker [MUTATION:<jenis>] ----
     with open(sec, 'a', encoding='utf-8') as fh:
@@ -198,7 +204,7 @@ try:
     run('scripts/qa_readiness.py', 'tc', tc2, '--mark-blocked')
     t2 = open(tc2, encoding='utf-8').read()
     ok(t2 == t1 and t2.count('data data.ct.skipme') == 1, 'mark-blocked: dijalankan ulang tidak menggandakan klausa (idempoten)')
-    req2 = open(os.path.join(DROOT, f'projects/{ALIAS}/features/feat2/01-data-requirements.md'), encoding='utf-8').read()
+    req2 = open(_art('feat2', 'data_req'), encoding='utf-8').read()
     ok('role:ph' in req2 and 'secret:QA_PH_KEY' in req2 and 'placeholder' in req2 and 'your-password-here' not in req2 and 'staging.example.com' not in req2,
        'readiness tc: akun & key bernilai placeholder dinilai Kurang, nilai tidak ditulis ke laporan')
     code, out = run('agents/skills/mobile-qa-execution/scripts/parse_mobile_testcase.py', tc2, '--platform', 'android')
