@@ -65,6 +65,8 @@ def pending():
             continue
         if str(d.get('review_status', '')).upper() == 'REVIEWED':
             continue
+        if d.get('restricted'):  # run "Dibatasi" = bukti alur (D-047), tidak perlu review rilis
+            continue
         n = sum(len(v) for v in (d.get('roles') or {}).values())
         need = sum(1 for v in (d.get('roles') or {}).values() for s in v
                    if str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED')))

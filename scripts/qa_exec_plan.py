@@ -86,10 +86,20 @@ def make_plan(fdir, a, quiet=False):
     analysis = open(af, encoding='utf-8').read() if os.path.exists(af) else ''
     now = datetime.now()
     used = XP.usage_in_period(XP.read_ledger(fdir), resources.get('kinds') or {}, now)
+    # keputusan user di runs/tc_skip.json (skip / blocked) -> TC tidak dijadwalkan (sama seperti qa_tc_status)
+    try:
+        _sk = json.load(open(os.path.join(fdir, 'runs', 'tc_skip.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        _sk = {}
+    _excl = {**(_sk.get('skip') or {}), **(_sk.get('blocked') or {})}
+    if _excl:
+        tcs = [t for t in tcs if t['id'] not in _excl]
     plan = XP.build(tcs, project, resources, analysis, layers=[x.strip().lower() for x in o['layers'].split(',')],
                     platforms=[x.strip() for x in o['platform'].split(',') if x.strip()] or None, used_today=used,
                     auto_est=XP.auto_durations(fdir, qa_paths.data_path))
     depth_rules(plan, fdir, len(tcs))
+    if _excl:
+        plan.warnings.append(f"{len(_excl)} TC tidak dijadwalkan karena keputusan user (runs/tc_skip.json): {', '.join(sorted(_excl))}.")
     return plan, tcs, tcf, o, of, project
 
 
