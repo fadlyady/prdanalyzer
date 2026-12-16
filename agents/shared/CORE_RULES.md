@@ -30,7 +30,9 @@ Sumber tunggal aturan inti. File klien (`CLAUDE.md`, `AGENTS.md`, aturan Antigra
 - Layer yang dijalankan dipilih user per run; layer lain NOT IN SCOPE.
 
 ## Kebiasaan kerja
-- Awal sesi: `python3 scripts/qa_feature.py where` (project & alias aktif).
+- Awal sesi: `python3 scripts/qa_feature.py where` (project & alias aktif) dan `python3 scripts/qa_review.py --pending --brief`
+  (run belum direview, laporan tercemar). Sebutkan hasilnya ke user bila ada yang menunggu review.
+- Laporan DRAFT tidak dikonversi/dibagikan sebagai final; konverter M7 menolaknya kecuali `--allow-draft` (output `_DRAFT`).
 - Sebut ID TC, nama file, atau angka hanya setelah membacanya dari file.
 - Sebelum commit: `npm run qa:selftest` (gagal bila selftest mengubah repo) dan guard pre-commit.
 - Bahasa kerja & artefak: Bahasa Indonesia.

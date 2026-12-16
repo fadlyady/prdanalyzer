@@ -42,7 +42,8 @@ Acuan: `agents/shared/FOUNDATION.md`, `agents/shared/standards/status-verdict-ev
   `--results` menambahkan baris verdict eksekusi dari `report_data.json`.
 - **Tanpa nilai default.** Data tidak ada → `N/A` / `INSUFFICIENT DATA`; tidak ada persentase karangan. Gerbang lama
   "≥95% pass, 0 blocker" tidak dipakai (D-037).
-- **Laporan berlabel DRAFT** (belum direview) tidak dikonversi untuk dibagikan sebagai final.
+- **Laporan berlabel DRAFT** (belum direview) ditolak konverter (exit 3). Review dulu (`qa_review.py`); untuk bahan internal saja
+  pakai `--allow-draft` (nama output diberi `_DRAFT`).
 
 ## Rumus (mode hitung)
 

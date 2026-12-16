@@ -12,9 +12,9 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 
 # Import calculation engine
 try:
-    from calc_engine import parse_markdown_metrics
+    from calc_engine import parse_markdown_metrics, draft_guard
 except ImportError:
-    from .calc_engine import parse_markdown_metrics
+    from .calc_engine import parse_markdown_metrics, draft_guard
 
 def set_cell_background(cell, fill_hex):
     tcPr = cell._tc.get_or_add_tcPr()
@@ -323,5 +323,11 @@ if __name__ == "__main__":
     parser.add_argument("--approver", default=None, help="Approver names")
     parser.add_argument("--informed", default=None, help="Informed stakeholders")
     parser.add_argument("--no-calc", action="store_true", help="Konversi saja tanpa scorecard perhitungan")
+    parser.add_argument("--allow-draft", action="store_true", help="Izinkan dokumen berlabel DRAFT (bahan internal; nama output diberi _DRAFT)")
     args = parser.parse_args()
+    with open(args.input_md, encoding="utf-8") as _f:
+        _is_draft = draft_guard(_f.read(), args.allow_draft)
+    if _is_draft and "DRAFT" not in os.path.basename(args.output_docx).upper():
+        _b, _e = os.path.splitext(args.output_docx); args.output_docx = _b + "_DRAFT" + _e
+        print("[PERINGATAN] Dokumen DRAFT — output diberi akhiran _DRAFT dan tidak untuk dibagikan sebagai final.")
     convert_md_to_docx(args.input_md, args.output_docx, args.contributor, args.approver, args.informed, calc=not args.no_calc)

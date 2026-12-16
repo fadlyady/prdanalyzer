@@ -5,6 +5,8 @@ Pemakaian:
   python3 scripts/qa_review.py <folder-run> --init          # buat review.json kerangka dari hasil run
   python3 scripts/qa_review.py <folder-run>                 # terapkan review.json -> report_data.json + DOCX baru
   python3 scripts/qa_review.py <folder-run> --check         # tampilkan verdict hasil hitung ulang tanpa menulis
+  python3 scripts/qa_review.py --pending [--project slug] [--days N] [--brief]
+                                                            # run yang belum direview + laporan tercemar (CS-34; awal sesi)
 
 review.json (di folder run):
   {"reviewer": "<nama user yang menjalankan>", "reviewed_at": "<ISO>",
@@ -34,9 +36,79 @@ def load(p):
         return json.load(f)
 
 
+ENGINE_FILES = ('scripts/lib/verdict.py', 'scripts/lib/verdict.cjs',
+                'agents/skills/browser-qa-execution/scripts/generate_docx_report.py')
+
+
+def _opt(k, default=None):
+    return sys.argv[sys.argv.index(k) + 1] if k in sys.argv and sys.argv.index(k) + 1 < len(sys.argv) else default
+
+
+def pending():
+    """Daftar run berhasil (punya report_data.json) yang belum direview, dan run yang ditandai tercemar oleh audit."""
+    proj = _opt('--project'); days = int(_opt('--days', '0') or 0); brief = '--brief' in sys.argv
+    now = datetime.now(timezone.utc).timestamp()
+    rows, tainted = [], []
+    pat = os.path.join(qa_paths.DATA_ROOT, 'projects', proj or '*', 'features', '*', 'runs', '*', 'report_data.json')
+    import glob
+    for rd in sorted(glob.glob(pat)):
+        run = os.path.dirname(rd); feat = os.path.basename(os.path.dirname(os.path.dirname(run)))
+        slug = os.path.relpath(run, os.path.join(qa_paths.DATA_ROOT, 'projects')).split(os.sep)[0]
+        if slug.startswith('zz-') and not proj:
+            continue  # project simulasi/temporary
+        age = (now - os.path.getmtime(rd)) / 86400
+        if days and age > days:
+            continue
+        try:
+            d = load(rd)
+        except (OSError, ValueError):
+            continue
+        if str(d.get('review_status', '')).upper() == 'REVIEWED':
+            continue
+        n = sum(len(v) for v in (d.get('roles') or {}).values())
+        need = sum(1 for v in (d.get('roles') or {}).values() for s in v
+                   if str(s.get('status', '')).upper().startswith(('FAILED', 'PASSED (LOW', 'PARTIAL', 'BLOCKED')))
+        rows.append((slug, feat, os.path.basename(run), int(age), n, need, d.get('run_validity') or '-',
+                     'ada' if os.path.isfile(os.path.join(run, 'review.json')) else '-'))
+    for ix in glob.glob(os.path.join(qa_paths.DATA_ROOT, 'projects', proj or '*', 'features', '*', 'runs', 'index.json')):
+        try:
+            for e in load(ix).get('runs', []):
+                if (e.get('audit') or {}).get('tainted'):
+                    tainted.append((e.get('run_id'), e['audit'].get('checked_at', '-'), ', '.join(e['audit'].get('issues', []) or []) or 'lihat _audit'))
+        except (OSError, ValueError):
+            continue
+    # engine verdict/laporan berubah setelah audit terakhir -> sarankan audit ulang
+    audits = glob.glob(os.path.join(qa_paths.DATA_ROOT, 'projects', '*', 'features', '_audit', 'report-audit-*.json'))
+    last_audit = max((os.path.getmtime(a) for a in audits), default=0)
+    eng = [f for f in ENGINE_FILES if os.path.isfile(os.path.join(ROOT, f)) and os.path.getmtime(os.path.join(ROOT, f)) > last_audit]
+    if brief:
+        msg = f'{len(rows)} run belum direview'
+        if tainted: msg += f', {len(tainted)} laporan tercemar'
+        if eng: msg += ', engine verdict/laporan berubah sejak audit terakhir (jalankan scripts/qa_audit_reports.py)'
+        print(msg + ('. Detail: python3 scripts/qa_review.py --pending' if rows or tainted else '.'))
+        return
+    if rows:
+        print(f'Run belum direview ({len(rows)}) — verdict & laporannya masih DRAFT:')
+        print('| Project | Fitur | Run | Umur (hari) | TC | Perlu dicek | Validitas | review.json |')
+        print('| --- | --- | --- | --- | --- | --- | --- | --- |')
+        for r in rows:
+            print('| ' + ' | '.join(str(x) for x in r) + ' |')
+        print('Lanjut: python3 scripts/qa_review.py <folder-run> --init  (isi review.json, lalu jalankan tanpa --init)')
+    else:
+        print('Tidak ada run yang menunggu review.')
+    if tainted:
+        print(f'\nLaporan tercemar (audit, jangan dibagikan; bangkitkan ulang lewat review) ({len(tainted)}):')
+        for r in tainted:
+            print(f'- {r[0]} (audit {r[1]}): {r[2]}')
+    if eng:
+        print('\nEngine verdict/laporan berubah sejak audit terakhir: ' + ', '.join(eng) + ' -> jalankan python3 scripts/qa_audit_reports.py')
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__); sys.exit(1)
+    if '--pending' in sys.argv:
+        return pending()
     run = os.path.abspath(sys.argv[1]); rd = os.path.join(run, 'report_data.json'); rv = os.path.join(run, 'review.json')
     if not os.path.isfile(rd):
         sys.exit(f'report_data.json tidak ada di {run}')

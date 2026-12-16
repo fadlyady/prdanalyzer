@@ -18,6 +18,7 @@ run python3 scripts/lib/analysis_check_selftest.py
 run python3 scripts/lib/knowledge_selftest.py
 run python3 scripts/lib/selfcheck_selftest.py
 run python3 scripts/lib/plan_wave_selftest.py
+run python3 scripts/lib/review_close_selftest.py
 run python3 scripts/qa_skill_lint.py --quiet
 for t in scripts/lib/guard_selftest.py scripts/hooks/hook_selftest.py; do [ -f "$t" ] && run python3 "$t"; done
 run "cd mcp/browser-qa && node test/selftest.mjs && node test/contract_selftest.mjs && node test/runner_selftest.mjs"

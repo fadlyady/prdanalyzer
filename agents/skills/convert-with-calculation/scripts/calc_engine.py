@@ -347,6 +347,27 @@ def scorecard_rows(m):
     return rows
 
 
+DRAFT_RX = re.compile(r'\[DRAFT\b|\bVerdict[^\n]{0,40}\(DRAFT\)|review_status["\']?\s*[:=]\s*["\']?DRAFT')  # huruf besar: "[Draft]" status Meta bukan penanda
+
+
+def draft_guard(md_text, allow=False, results_path=None):
+    """D-005/CS-34: laporan hasil eksekusi berlabel DRAFT (belum direview qa_review) tidak dikonversi sebagai final.
+    Kembalikan True bila dokumen DRAFT (dan diizinkan --allow-draft); keluar (exit 3) bila DRAFT tanpa izin."""
+    draft = bool(DRAFT_RX.search(md_text or ''))
+    if results_path and os.path.isfile(results_path):
+        try:
+            d = json.load(open(results_path, encoding='utf-8'))
+            draft = draft or str(d.get('review_status', '')).upper() == 'DRAFT'
+        except (OSError, ValueError):
+            pass
+    if draft and not allow:
+        sys.stderr.write('DITOLAK: dokumen berlabel DRAFT (hasil eksekusi belum direview). Jalankan review dulu: '
+                         'python3 scripts/qa_review.py <folder-run> --init, isi review.json, lalu jalankan tanpa --init. '
+                         'Untuk bahan diskusi internal saja, pakai --allow-draft (output diberi tanda DRAFT).\n')
+        sys.exit(3)
+    return draft
+
+
 def parse_markdown_metrics(md_content, md_path=None, tc_path=None, results_path=None):
     """Nama lama dipertahankan untuk pemanggil yang ada."""
     return compute_metrics(md_content, md_path, tc_path, results_path)
