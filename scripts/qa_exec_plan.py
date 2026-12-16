@@ -89,7 +89,23 @@ def make_plan(fdir, a, quiet=False):
     plan = XP.build(tcs, project, resources, analysis, layers=[x.strip().lower() for x in o['layers'].split(',')],
                     platforms=[x.strip() for x in o['platform'].split(',') if x.strip()] or None, used_today=used,
                     auto_est=XP.auto_durations(fdir, qa_paths.data_path))
+    depth_rules(plan, fdir, len(tcs))
     return plan, tcs, tcf, o, of, project
+
+
+def depth_rules(plan, fdir, n):
+    """Panduan kedalaman 00-scope.md (standards/analysis.md §5): peringatan saja."""
+    sys.path.insert(0, HERE)
+    from qa_analysis_check import depth_of
+    d = depth_of(fdir)
+    if d == 'lite':
+        extra = sorted({r['wave'] for r in plan.rows} - {'W0', 'W1'})
+        if extra:
+            plan.warnings.append(f'Kedalaman Lite: rencana cukup W0+W1, tetapi ada {", ".join(extra)} — pertimbangkan memangkas suite.')
+        if n > 15:
+            plan.warnings.append(f'Kedalaman Lite: {n} TC (> 15 panduan).')
+    elif d == 'full' and n > 80:
+        plan.warnings.append(f'Kedalaman Full: {n} TC (> 80) — periksa redundansi.')
 
 
 # ---------- keluaran ----------

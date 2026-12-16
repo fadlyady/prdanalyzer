@@ -4,7 +4,8 @@ qa_feature — titik masuk M0 Intake: tahu profil aktif & folder kerja fitur (Po
 
   python3 scripts/qa_feature.py where                 # profil aktif, lokasi profil, rahasia, work
   python3 scripts/qa_feature.py list                  # fitur yang terdaftar di profil aktif
-  python3 scripts/qa_feature.py init <nama-fitur>     # buat projects/<slug>/features/<fitur>/ + <prefix>_<fitur>_00-scope.md + runs/index.json
+  python3 scripts/qa_feature.py init <nama-fitur> [--depth lite|standard|full]
+        # buat projects/<slug>/features/<fitur>/ + <prefix>_<fitur>_00-scope.md + runs/index.json (kedalaman default: standard)
   python3 scripts/qa_feature.py rename-artifacts <fitur> [--apply] [--undo <manifest>]
         # ubah nama artefak lama (00-scope.md ...) -> <prefix>_<fitur>_<nama> (D-028). Tanpa --apply = dry-run.
 Opsi: --alias <ALIAS> untuk profil selain QA_ACTIVE_PROFILE.
@@ -111,14 +112,17 @@ def main(argv):
         return 0
     if cmd == 'init':
         if len(argv) < 2 or argv[1].startswith('--'):
-            print('Usage: qa_feature.py init <nama-fitur>'); return 1
+            print('Usage: qa_feature.py init <nama-fitur> [--depth lite|standard|full]'); return 1
+        depth = (argv[argv.index('--depth') + 1] if '--depth' in argv else 'standard').lower()
+        if depth not in ('lite', 'standard', 'full'):
+            print('--depth harus lite, standard, atau full'); return 1
         f = slug(argv[1]); d = os.path.join(work, f)
         for sub in ('00-source', 'runs', 'reports', 'plans', os.path.join('test-data', 'files')):
             os.makedirs(os.path.join(d, sub), exist_ok=True)
         scope = qa_paths.artifact(d, 'scope')
         if not os.path.exists(scope):
             tpl = open(os.path.join(qa_paths.path('feature_template'), '00-scope.md'), encoding='utf-8').read()
-            tpl = tpl.replace('{{feature}}', f).replace('{{alias}}', alias).replace('{{date}}', date.today().isoformat()).replace('{{runner}}', runner_name())
+            tpl = tpl.replace('{{feature}}', f).replace('{{alias}}', alias).replace('{{date}}', date.today().isoformat()).replace('{{runner}}', runner_name()).replace('{{depth}}', depth.title())
             open(scope, 'w', encoding='utf-8').write(tpl)
         ov = os.path.join(d, 'test-data', 'sets.yaml')
         if not os.path.exists(ov):
@@ -127,7 +131,7 @@ def main(argv):
         idx = os.path.join(d, 'runs', 'index.json')
         if not os.path.exists(idx):
             json.dump({'alias': alias, 'feature': f, 'runs': []}, open(idx, 'w'), indent=2)
-        print(f'Fitur siap: {os.path.relpath(d, ROOT)} (run & laporan baru otomatis masuk ke sini)'); return 0
+        print(f'Fitur siap: {os.path.relpath(d, ROOT)} (kedalaman {depth.title()}; run & laporan baru otomatis masuk ke sini)'); return 0
     if cmd == 'rename-artifacts':
         return rename_artifacts(argv, work)
     print(__doc__); return 1
