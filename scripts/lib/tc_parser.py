@@ -14,6 +14,10 @@ KEYMAP = [
     (r'^tags', 'tags'), (r'^user story', 'user_story'), (r'^(deskripsi|description)', 'description'),
     (r'^(priority|prioritas)', 'priority'), (r'^(type|tipe)', 'type'), (r'^status', 'status'), (r'^deep ?link', 'deeplink'),
     (r'^(depends|bergantung)', 'depends_on'),
+    # strategi eksekusi (standards/execution-plan.md)
+    (r'^exec\s*class', 'exec_class'), (r'^integrasi', 'integrasi'), (r'^mode$', 'mode'), (r'^setup\s*group', 'setup_group'),
+    (r'^resources?$|^sumber\s*daya', 'resources'), (r'^window$|^jendela', 'window'), (r'^eksekusi$', 'eksekusi'),
+    (r'^automation$|^otomasi$', 'automation'),
 ]
 
 ID_ANY = re.compile(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9]*')
@@ -58,6 +62,8 @@ def not_ready_reason(tc, platform=None):
 
 def _key(name):
     n = name.strip().lower()
+    if n.startswith('x '):  # kolom tambahan dari template (from: ai)
+        return 'x_' + re.sub(r'[^a-z0-9]+', '_', n[2:]).strip('_')
     for rx, k in KEYMAP:
         if re.match(rx, n):
             return k

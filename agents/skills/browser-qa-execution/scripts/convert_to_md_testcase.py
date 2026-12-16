@@ -21,12 +21,12 @@ COLS = {  # kunci kanonik -> nama header yang diterima (huruf kecil, spasi dinor
     'id': ['unique_id', 'id', 'tc id', 'test case id', 'testcase id', 'no tc'],
     'title': ['title', 'judul', 'test case', 'scenario', 'skenario', 'test case title'],
     'description': ['decription', 'description', 'deskripsi'],
-    'precondition': ['precondition', 'pre-condition', 'prasyarat', 'pre kondisi'],
+    'precondition': ['preconditions', 'precondition', 'pre-condition', 'prasyarat', 'pre kondisi'],
     'priority': ['priority', 'prioritas', 'test priority'],
     'type': ['type', 'tipe', 'test type'],
     'status': ['status'],
     'tags': ['tags', 'tag'],
-    'steps': ['step_desc', 'test steps', 'steps', 'langkah', 'langkah-langkah'],
+    'steps': ['steps_desc', 'step_desc', 'test steps', 'steps', 'langkah', 'langkah-langkah'],
     'expected': ['expected_desc', 'expected result', 'expected results', 'expected', 'ekspektasi', 'expected result (ui)', 'hasil yang diharapkan'],
     'automated': ['is_automated', 'automated'],
     'user_story': ['user_story', 'user story'],
@@ -39,7 +39,7 @@ COLS = {  # kunci kanonik -> nama header yang diterima (huruf kecil, spasi dinor
     'target_url': ['target_url', 'target url', 'url', 'path'],
     'deeplink': ['deeplink', 'deep link'],
 }
-IGNORE = {'project_id', 'suite_id', 'steps_count', 'no', 'no.'}
+IGNORE = {'project_id', 'suite_id', 'steps_count', 'no', 'no.', 'automation_spec', 'status hasil uji'}
 WORD_TO_P = {'critical': 'P1', 'high': 'P2', 'normal': 'P3', 'medium': 'P3', 'low': 'P4'}
 
 

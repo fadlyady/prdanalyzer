@@ -28,8 +28,8 @@ Strategi eksekusi diputuskan saat desain test case (Tool A) dan dipakai apa adan
 - `happy`: TC positif lain. `negative`/`edge`: NEG/BVA/SEC/CON di luar core. `extended`: P3–P4, kompatibilitas, kosmetik.
   `exploratory`: charter time-box; hasilnya observasi, tidak pernah PASSED default.
 
-Default skrip bila `Exec class` kosong: ID tipe `EXP` → `exploratory`; `Integrasi` ≠ `—` atau langkah `[MUTATION:external|financial]` →
-`integration`; NEG/BVA/SEC/CON → `negative` (BVA → `edge`); POS yang menutup AC/risiko Critical/High atau berprioritas P1 → `core`;
+Default skrip bila `Exec class` kosong: tag `smoke` → `smoke`; ID tipe `EXP` → `exploratory`; `Integrasi` ≠ `—` atau langkah
+`[MUTATION:external]` → `integration` (mutasi `financial` di sistem sendiri tidak otomatis integrasi); NEG/BVA/SEC/CON → `negative` (BVA → `edge`); POS yang menutup AC/risiko Critical/High atau berprioritas P1 → `core`;
 POS lain → `happy`; non-POS P3/P4 → `extended`.
 
 ## 3. Wave & aturan lanjut
@@ -85,7 +85,7 @@ di pernyataan scope. Est, jadwal, dan readiness hanya menghitung layer yang dipi
 
 ## 8. Validasi `check`
 
-Error (exit 1): siklus `Depends on`; TC `Depends on` ke ID yang tidak ada; smoke bergantung pada TC non-smoke; TC `integration`/
-`[MUTATION:external|financial]` berada di W0–W3 tanpa alasan pengecualian.
+Error (exit 1): siklus `Depends on`; TC `Depends on` ke ID yang tidak ada; smoke bergantung pada TC non-smoke; TC dengan
+`Integrasi` ≠ `—` dinyatakan di W0–W3 tanpa alasan pengecualian.
 Peringatan: tidak ada smoke; smoke >10% suite; AC P1 tanpa TC `core`; satu tingkat prioritas >50% suite; konsumsi sumber daya per
 hari melebihi kuota (TC digeser); `Window` tanpa slot.

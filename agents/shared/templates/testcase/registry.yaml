@@ -1,0 +1,5 @@
+# Template test case yang tersedia. `default` dipakai bila project.yaml tidak menyebut `testcase_template`.
+default: qatest-v1
+templates:
+  qatest-v1:
+    description: Template QA Test (15 kolom) dari user, 2026-12-16

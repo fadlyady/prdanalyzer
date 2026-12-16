@@ -12,6 +12,7 @@ run python3 agents/skills/convert-with-calculation/test/calc_selftest.py
 run python3 scripts/lib/plan_summary_selftest.py
 run python3 scripts/lib/contract_selftest.py
 run python3 scripts/lib/artifact_naming_selftest.py
+run python3 scripts/lib/tc_template_selftest.py
 for t in scripts/lib/guard_selftest.py scripts/hooks/hook_selftest.py; do [ -f "$t" ] && run python3 "$t"; done
 run "cd mcp/browser-qa && node test/selftest.mjs && node test/contract_selftest.mjs && node test/runner_selftest.mjs"
 run "cd mcp/mobile-qa && node test/selftest.mjs && node test/runner_selftest.mjs"
