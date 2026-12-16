@@ -6,6 +6,8 @@ display_name: <Nama Produk>
 detect_keywords: []              # istilah di PRD/TRD untuk deteksi project otomatis (M0); tetap dikonfirmasi user
 category: <kategori-umum>         # mis. chat-crm, e-commerce, payment (bukan nama produk)
 platforms: [web]                  # web | android | ios | api | db
+surfaces:                         # surface UI produk; dipakai qa_knowledge.py coverage (Gate 0 analisa)
+  web-main: { platform: web, knowledge: knowledge/web/web-main/ }   # live_app: <folder di knowledge/web/live-analyzer/> bila namanya beda
 environments:
   staging:
     web_base_url: secret:E2E_BASE_URL_STAGING
