@@ -40,8 +40,10 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
 ## Mulai
 
 1. Instal dependensi: `pip3 install -r requirements.txt` dan `npm install` (root; `mcp/mobile-qa/` & `mcp/mobile-probe/` bila memakai mobile).
-2. Aktifkan penjaga commit: `git config core.hooksPath .githooks` (otomatis saat `npm install` lewat skrip `prepare`). Cek manual kapan saja: `npm run qa:guard`.
-3. Buat project (satu per produk):
+2. Siapkan klien agent (aturan inti, MCP, skill, pengaman) dari satu sumber: `python3 scripts/qa_client_setup.py --client claude`
+   (atau `antigravity` / `cursor`; cek sinkron: `--check`). Aturan inti: `agents/shared/CORE_RULES.md`.
+3. Aktifkan penjaga commit: `git config core.hooksPath .githooks` (otomatis saat `npm install` lewat skrip `prepare`). Cek manual kapan saja: `npm run qa:guard`.
+4. Buat project (satu per produk):
    ```bash
    cp -R projects/_template projects/<slug>            # isi project.yaml: alias APP_A, slug, display_name, detect_keywords
    mkdir -p .secrets && cp projects/_template/secrets.env.example .secrets/APP_A.env   # isi nilai asli
@@ -49,7 +51,7 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
    python3 scripts/qa_feature.py where
    ```
    Daftarkan di `projects/_registry.yaml` dan tambahkan istilah identitas aplikasi ke `.secrets/denylist.txt` (satu per baris).
-4. Mulai fitur: `python3 scripts/qa_feature.py init <nama-fitur>` lalu jalankan skill sesuai modul:
+5. Mulai fitur: `python3 scripts/qa_feature.py init <nama-fitur>` lalu jalankan skill sesuai modul:
 
 | Modul | Skill | Output utama |
 | --- | --- | --- |

@@ -6,6 +6,12 @@
         "mcp/browser-qa/src/index.js"
       ]
     },
+    "mobile-qa-guard": {
+      "command": "node",
+      "args": [
+        "mcp/mobile-qa/src/index.js"
+      ]
+    },
     "database-qa-primary": {
       "command": "node",
       "args": [
@@ -18,12 +24,6 @@
       "args": [
         "mcp/database-qa/runner.js",
         "-target-db=external"
-      ]
-    },
-    "mobile-qa-guard": {
-      "command": "node",
-      "args": [
-        "mcp/mobile-qa/src/index.js"
       ]
     }
   }
