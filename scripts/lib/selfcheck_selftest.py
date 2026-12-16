@@ -54,6 +54,7 @@ try:
     d = json.loads(r.stdout); C = {c['check']: c for c in d['checks']}
     ok(C.get('akun owner (OWNER_1)', {}).get('ok') and not C.get('akun owner_vip (OWNER_VIP_1)', {}).get('ok', True), 'akun terisi vs placeholder')
     ok(C.get('key URL target', {}).get('ok'), 'key URL terdeteksi dari nama')
+    ok(any(k.startswith('database main (DB_MAIN_*) -> MCP database-qa-1') for k in C), 'database dipetakan ke slot MCP database-qa-N')
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 print(f'\n{P[0]} PASS, {P[1]} FAIL'); sys.exit(1 if P[1] else 0)

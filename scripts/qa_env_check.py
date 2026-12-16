@@ -87,10 +87,11 @@ def checks(alias=None):
             add('semua', f'akun {role} ({acc})', ok_, '' if ok_ else f'USER_{acc}/PASS_{acc} belum ada atau masih placeholder')
         if not accs:
             add('semua', f'akun {role}', False, 'project.yaml › roles.accounts kosong')
-    for name, db in (proj.get('databases') or {}).items():
+    for i, (name, db) in enumerate((proj.get('databases') or {}).items(), 1):
         pre = (db or {}).get('prefix', '')
         have = [k for k in keys if pre and k.startswith(pre + '_') and keys[k]]
-        add('db', f'database {name} ({pre}_*)', have, f'{len(have)} key terisi')
+        slot = f' -> MCP database-qa-{i}' if i <= 3 else ' -> tidak punya server MCP (maks 3 slot)'
+        add('db', f'database {name} ({pre}_*){slot}', have and i <= 3, f'{len(have)} key terisi')
     rec = [k for k in ('QA_TEST_RECIPIENT_ALLOWLIST', 'QA_TEST_RECIPIENTS') if keys.get(k)]
     add('semua', 'penerima uji (TC external)', rec, ', '.join(rec) or 'belum ada — TC external akan diblokir engine')
     return R

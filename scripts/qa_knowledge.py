@@ -74,7 +74,7 @@ def surface_info(pdir, name, spec, max_age, now):
     status = 'KOSONG' if not last and not shots and not uik else ('MANUAL' if not last else ('STALE' if age > max_age else 'OK'))
     return {'surface': name, 'platform': pf, 'last_run': last[0].strftime('%Y-%m-%d %H:%M') if last else None,
             'age_days': age, 'run_dir': os.path.relpath(last[1], qa_paths.DATA_ROOT) if last else None,
-            'routes': sorted(routes_in(last[1])) if last else [], 'screenshots': len(shots), 'ui_knowledge': len(uik),
+            'routes': sorted(set().union(*[routes_in(d) for _, d in cand])) if cand else [], 'screenshots': len(shots), 'ui_knowledge': len(uik),
             'selector_pages': len(sel), 'status': status}
 
 

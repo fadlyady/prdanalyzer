@@ -12,18 +12,25 @@
         "${workspaceFolder}/mcp/mobile-qa/src/index.js"
       ]
     },
-    "database-qa-primary": {
+    "database-qa-1": {
       "command": "node",
       "args": [
         "${workspaceFolder}/mcp/database-qa/runner.js",
-        "-target-db=primary"
+        "--slot=1"
       ]
     },
-    "database-qa-external": {
+    "database-qa-2": {
       "command": "node",
       "args": [
         "${workspaceFolder}/mcp/database-qa/runner.js",
-        "-target-db=external"
+        "--slot=2"
+      ]
+    },
+    "database-qa-3": {
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/mcp/database-qa/runner.js",
+        "--slot=3"
       ]
     }
   }
