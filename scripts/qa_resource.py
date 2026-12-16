@@ -4,10 +4,14 @@
   python3 scripts/qa_resource.py validate <fitur|folder>
   python3 scripts/qa_resource.py budget <fitur|folder> [--plan]
   python3 scripts/qa_resource.py use <fitur|folder> <jenis>:<n>@<akun|role> [--tc <ID>] [--platform web|android] [--note "<teks>"]
+  python3 scripts/qa_resource.py locks <fitur|folder>                 # lease akun aktif (projects/<slug>/.locks, dipasang runner)
+  python3 scripts/qa_resource.py release <fitur|folder> --account <AKUN>   # lepas lease yatim (proses sudah berhenti)
 
 validate -> skema resources.yaml, jenis di field Resources TC dikenal, TC di one_shot ada, akun dikenal di project.yaml.
 budget   -> per akun & jenis: kuota, terpakai sejak reset terakhir (runs/resource_usage.jsonl), sisa; --plan menambah rencana hari 1.
 use      -> menambah satu baris pemakaian ke runs/resource_usage.jsonl (dipakai budget & qa_exec_plan untuk hari ini).
+            Runner web & mobile mencatat pemakaian TC yang dijalankan secara otomatis (source=runner).
+locks    -> lease aktif/kedaluwarsa. Lease hanya mencegah dua run bersamaan di KOMPUTER YANG SAMA (folder projects/ lokal).
 Log naratif (mis. runs/akun-harian.md) tetap boleh dipakai; ledger ini yang dibaca skrip.
 """
 import json, os, re, sys
@@ -143,11 +147,61 @@ def use(fdir, a):
     return 0
 
 
+def lock_state(l):
+    """aktif / kedaluwarsa / proses berhenti (lihat scripts/lib/lease.cjs)."""
+    import socket
+    try:
+        since = datetime.fromisoformat(str(l.get('since', '')).replace('Z', '+00:00')).timestamp()
+    except Exception:  # noqa: BLE001
+        return 'tidak terbaca'
+    if since + float(l.get('ttl_min') or 120) * 60 < datetime.now().timestamp():
+        return 'kedaluwarsa'
+    if l.get('host') == socket.gethostname():
+        try:
+            os.kill(int(l.get('pid')), 0)
+        except PermissionError:
+            return 'aktif'
+        except Exception:  # noqa: BLE001
+            return 'proses berhenti'
+    return 'aktif'
+
+
+def read_locks(pdir):
+    out = []
+    ld = os.path.join(pdir, '.locks')
+    for f in sorted(os.listdir(ld)) if os.path.isdir(ld) else []:
+        if f.endswith('.json'):
+            try:
+                l = json.load(open(os.path.join(ld, f), encoding='utf-8')); l['state'] = lock_state(l); l['_file'] = os.path.join(ld, f); out.append(l)
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def locks(fdir, a):
+    pdir = os.path.dirname(os.path.dirname(fdir))
+    ls = read_locks(pdir)
+    if '--account' in a and a[0] == '__release__':
+        acc = a[a.index('--account') + 1]
+        for l in ls:
+            if l.get('account') == acc:
+                if l['state'] == 'aktif':
+                    print(f'Lease {acc} masih aktif (proses {l.get("pid")} hidup) — tidak dilepas.'); return 1
+                os.remove(l['_file']); print(f'Lease {acc} dilepas ({l["state"]}).'); return 0
+        print(f'Tidak ada lease untuk {acc}.'); return 0
+    if not ls:
+        print('Tidak ada lease akun.'); return 0
+    for l in ls:
+        print(f"{l.get('account'):<22} {l['state']:<16} {l.get('owner')} · {l.get('feature') or '-'}/{l.get('plan') or '-'} · sejak {l.get('since')}")
+    return 0
+
+
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ('validate', 'budget', 'use'):
+    if len(argv) < 2 or argv[0] not in ('validate', 'budget', 'use', 'locks', 'release'):
         print(__doc__); return 1
     fdir = feature_dir(argv[1])
-    return {'validate': lambda: validate(fdir), 'budget': lambda: budget(fdir, argv[2:]), 'use': lambda: use(fdir, argv[2:])}[argv[0]]()
+    return {'validate': lambda: validate(fdir), 'budget': lambda: budget(fdir, argv[2:]), 'use': lambda: use(fdir, argv[2:]),
+            'locks': lambda: locks(fdir, argv[2:]), 'release': lambda: locks(fdir, ['__release__'] + argv[2:])}[argv[0]]()
 
 
 if __name__ == '__main__':

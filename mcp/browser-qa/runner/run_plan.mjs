@@ -6,7 +6,8 @@
  *
  *   node mcp/browser-qa/runner/run_plan.mjs <plan.json> [--only ID,ID] [--skip-setup] [--skip-teardown]
  *                                         [--url-var E2E_BASE_URL_STAGING] [--account <suffix>] [--breaker 3]
- *                                         [--wave W0,W1] [--continue-on-gate-fail]
+ *                                         [--wave W0,W1] [--continue-on-gate-fail] [--force-lease]
+ *  - Lease akun (CS-32): akun login dikunci selama run (projects/<slug>/.locks); pemakaian kuota TC yang dijalankan dicatat ke runs/resource_usage.jsonl.
  *  - Wave (D-031): TC diurutkan sesuai baris "Eksekusi" (order); gate W0 = smoke FAILED product/environment -> wave berikutnya BLOCKED.
  *
  * Sebelum run: python3 scripts/qa_plan.py ready <plan.json>  (gerbang "plan siap batch").
@@ -46,6 +47,17 @@ const SELFTEST = Boolean(process.env.QA_BROWSER_MCP_SERVER);
 const ONLY = cli('only') ? new Set(cli('only').split(',').map(s => s.trim()).filter(Boolean)) : null;
 const REG = TRIAGE.loadRegistry(ROOT, 'web');
 const GATE = new WG.WaveGate(plan, { continueOnFail: flag('continue-on-gate-fail'), waves: cli('wave') ? cli('wave').split(',').map(s => s.trim()).filter(Boolean) : null });
+// Lease akun (CS-32): satu akun dipakai satu run di komputer ini; lepas otomatis di akhir run.
+const LEASE = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'lease.cjs'));
+let LEASED = null;
+function takeLease(key) {
+  const account = String(key || '').replace(/^USER_/, '');
+  const pd = (() => { try { return QA.activeProfile(ROOT).projectDir; } catch { return null; } })();
+  if (!account || !pd) return null;
+  const r = LEASE.acquire(pd, account, { feature: plan.feature, plan: path.basename(PLAN_ABS), force: process.argv.includes('--force-lease') });
+  if (!r.ok) throw new Error(`akun ${account} sedang dipakai run lain (${r.holder.owner}, ${r.holder.feature || '-'}/${r.holder.plan || '-'} sejak ${r.holder.since}). Tunggu run itu selesai, atau --force-lease bila yakin sudah berhenti.`);
+  LEASED = { pd, account }; log(`LEASE akun ${account} (sampai run selesai)`); return LEASED;
+}
 const breaker = new TRIAGE.Breaker(Number(cli('breaker') ?? process.env.QA_RUNNER_BREAKER ?? 3));
 const log = (...a) => console.log(...a);
 
@@ -179,6 +191,7 @@ try {
   if (out.login.status === 'NEEDS_DECISION') throw new Error(`login role ${plan.role}: akun ambigu (${(out.login.options || []).map(o => `suffix ${o.suffix} = ${o.maskedUsername}`).join(', ')}). Ulangi dengan --account <suffix> atau isi "account" di plan (plan berubah = setujui ulang).`);
   if (out.login.status !== 'LOGIN_OK') throw new Error(`login role ${plan.role}: ${out.login.status} ${out.login.reason || ''}`);
   log(`LOGIN OK (${out.login.keyUsed})`);
+  takeLease(out.login.keyUsed);
   if (!flag('skip-setup')) for (const c of plan.setup || []) { const r = await runCase(c, 'setup'); setupRes.push(r); if (r.triage) log(`  ! setup ${c.id} gagal [${r.triage.category}] — TC yang memakai datanya kemungkinan BLOCKED/FAILED`); }
   for (const tc of WG.sortByOrder(plan.testcases || [])) {
     if (ONLY && !ONLY.has(tc.id)) continue;
@@ -211,6 +224,7 @@ finally {
     for (const n of plan.not_in_scope || []) results.push({ id: n.id, title: n.title || '-', priority: null, status: 'NOT IN SCOPE', failure_category: null, notes: [`Run role ${plan.role}: ${n.reason}`], evidence: [], steps: [], triage: null });
   }
   if ((plan.charters || []).length) log(`\nCatatan: ${plan.charters.length} charter tidak dijalankan runner batch (charter = eksplorasi, fase 1).`);
+  if (LEASED) LEASE.release(LEASED.pd, LEASED.account);
   try { out.close = await call('qa_close_browser'); runDir = out.close.runDir ? path.resolve(ROOT, out.close.runDir) : null; } catch (e) { out.close = { error: e.message }; }
   await client.close().catch(() => {});
 }
@@ -218,6 +232,7 @@ finally {
 // ---- hasil, triase, laporan ----
 const dir = runDir || (() => { const d = path.join(LOC.runsDir, `run_${plan.feature}_INCOMPLETE_${Date.now()}`); fs.mkdirSync(d, { recursive: true }); return d; })();
 out.waves = GATE.summary(results);
+if (LEASED) { const fdir = QA.featureFromPath(ROOT, PLAN_ABS) ? path.dirname(path.dirname(PLAN_ABS)) : null; const n = LEASE.recordUsage(fdir, results, plan.testcases, { account: LEASED.account, role: plan.role, runId: path.basename(runDir || '') }); if (n) log(`Pemakaian kuota dicatat: ${n} baris -> runs/resource_usage.jsonl`); }
 if (out.waves && out.waves.gate.tripped) log(`\nGATE W0 GAGAL: ${out.waves.gate.failed.join(', ')}${out.waves.gate.continued ? ' (dilanjutkan: --continue-on-gate-fail)' : ' — wave berikutnya BLOCKED; laporkan blocker ke dev'}`);
 fs.writeFileSync(path.join(dir, 'runner_results.json'), JSON.stringify({ ...out, setup: setupRes, teardown: teardownRes, testcases: results }, null, 2));
 const tri = TRIAGE.writeTriage(dir, { results: [...results, ...setupRes.map(r => ({ ...r, id: `${r.id} (setup)` }))], platform: 'web', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });

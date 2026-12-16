@@ -13,7 +13,7 @@ Strategi eksekusi diputuskan saat desain test case (Tool A) dan dipakai apa adan
 | `Setup group` | `SG-xx <ringkas>`: TC dengan precondition/data/halaman yang sama | AI |
 | `Resources` | `<jenis>:<n>@<akun atau role>` dipisah `;`, mis. `otp:1@owner_vip; wd:1@owner_vip` | AI, mengacu `projects/<slug>/resources.yaml` |
 | `Window` | jendela waktu opsional, mis. `00:00–00:15 WIB` | AI |
-| `Eksekusi` | `W1 · #012 · 6 mnt` (wave · urutan · estimasi) | **skrip**, jangan diisi manual |
+| `Eksekusi` | `W1 · #012 · 6 mnt · hari 2` (wave · urutan · estimasi · hari jadwal) | **skrip**, jangan diisi manual |
 
 ## 2. Kelas eksekusi (aturan default)
 
@@ -46,7 +46,7 @@ POS lain → `happy`; non-POS P3/P4 → `extended`.
 Ukuran smoke ±10% hanya **peringatan** (`check`), bukan ambang gagal. Satu TC smoke FAILED (product/environment) cukup untuk berhenti
 karena kegagalan alur dasar membuat TC lain gagal/BLOCKED dengan sebab yang sama.
 
-Pelaksanaan (Tool B): `qa_plan.py init … [--wave W0,W1] [--layers ui,db]` membawa `wave`/`order` dari baris Eksekusi ke plan;
+Pelaksanaan (Tool B): `qa_plan.py init … [--wave W0,W1] [--day N] [--layers ui,db]` membawa `wave`/`order` dari baris Eksekusi ke plan;
 runner web & mobile (`scripts/lib/wave_gate.cjs`) menjalankan sesuai urutan, menerapkan gate W0, dan menulis ringkasan per wave
 (`runner_results.json › waves`, `report_data.json › waves`). `--wave` menjalankan wave tertentu saja; `--continue-on-gate-fail`
 melanjutkan setelah gate gagal (tercatat).

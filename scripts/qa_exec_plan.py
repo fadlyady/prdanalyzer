@@ -112,7 +112,7 @@ def depth_rules(plan, fdir, n):
 def eks_text(rows):
     r = rows[0]
     more = f' (+{len(rows) - 1} sesi)' if len(rows) > 1 else ''
-    return f"{r['wave']} · #{(r['order'] or 0):03d}{more} · {int(round(r['est'] + 0.49))} mnt"
+    return f"{r['wave']} · #{(r['order'] or 0):03d}{more} · {int(round(r['est'] + 0.49))} mnt · hari {r['day'] or '-'}"
 
 
 def writeback(tcf, plan):

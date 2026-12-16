@@ -25,7 +25,7 @@ kebenaran (kanonik); Excel adalah hasil ekspor **mengikuti template di repo** (�
 | Description | 1–2 kalimat tujuan TC (kolom `description` template) |
 | Tags | daftar label, mis. `smoke, regresi`; wave & exec class ditambahkan otomatis saat ekspor |
 | Exec class / Integrasi / Mode / Setup group / Resources / Window | strategi eksekusi — definisi & aturan di `execution-plan.md` §1–§2 |
-| Eksekusi | **diisi skrip** (`qa_exec_plan.py build`): `W1 · #012 · 6 mnt` — jangan diisi manual |
+| Eksekusi | **diisi skrip** (`qa_exec_plan.py build`): `W1 · #012 · 6 mnt · hari 2` — jangan diisi manual |
 | X <kolom> | kolom tambahan dari template (`from: ai` di `template.map.yaml`); isi sesuai instruksi `tc_template.py describe` |
 
 Navigasi ditulis lewat menu/layar ("Buka menu Pengaturan > Profil"), bukan URL/route, kecuali route terdokumentasi.

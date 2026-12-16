@@ -4,7 +4,7 @@
  * pemutus beruntun per halaman, selector tingkat atas, --only, plan belum disetujui, sesi putus.
  * Workspace uji: projects/ZZ_WEBSELF/ (dihapus di akhir).
  */
-import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { spawnSync } from 'node:child_process';
+import fs from 'node:fs'; import os from 'node:os'; const require_os = () => os; import path from 'node:path'; import { fileURLToPath } from 'node:url'; import { spawnSync } from 'node:child_process';
 const here = path.dirname(fileURLToPath(import.meta.url)); const ROOT = path.resolve(here, '../../..');
 let pass = 0, failN = 0; const ok = (c, m) => { c ? pass++ : failN++; console.log(`${c ? 'PASS' : 'FAIL'}  ${m}`); };
 const P = path.join(ROOT, 'projects', 'ZZ_WEBSELF'); const F = path.join(P, 'features', 'webdemo');
@@ -93,5 +93,17 @@ ok(w2['WEB-W1-002'].status === 'PASSED' && w2['WEB-W1-001'].status === 'PARTIAL 
   'runner web: --continue-on-gate-fail melanjutkan; layer DB dipilih tapi tidak diverifikasi -> PARTIAL');
 run({}, '20261201_070707', ['--wave', 'W1'], wpf); const w3 = res('20261201_070707');
 ok(Object.keys(w3).sort().join(',') === 'WEB-W1-001,WEB-W1-002', 'runner web: --wave W1 hanya menjalankan wave itu (tanpa gate)');
+// ---- lease akun & pencatatan kuota (CS-32) ----
+const resPlan = { ...plan, blocked: [], not_in_scope: [], testcases: [tc('WEB-RES-001', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))], { resources: 'otp:1@owner; wd:2@owner' }),
+  tc('WEB-RES-002', [nav('N', '/b'), click('S1', 'MISSING', ck('ok'))], { resources: 'otp:1@owner' })] };
+const rpf = path.join(F, 'plans', 'webres.web.owner.plan.json'); fs.writeFileSync(rpf, JSON.stringify(resPlan));
+run({}, '20261201_080808', [], rpf);
+const ledger = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+ok(ledger.length === 2 && ledger.every(u => u.account === 'OWNER_1' && u.tc === 'WEB-RES-001' && u.source === 'runner'), 'runner web: kuota TC yang dijalankan dicatat (TC BLOCKED tidak dihitung)');
+ok(!fs.existsSync(path.join(P, '.locks', 'OWNER_1.json')), 'runner web: lease akun dilepas di akhir run');
+fs.mkdirSync(path.join(P, '.locks'), { recursive: true });
+fs.writeFileSync(path.join(P, '.locks', 'OWNER_1.json'), JSON.stringify({ account: 'OWNER_1', owner: 'qa@lain', host: require_os().hostname(), pid: process.pid, feature: 'lain', plan: 'x', since: new Date().toISOString(), ttl_min: 60 }));
+run({}, '20261201_090909', [], rpf); const rr = JSON.parse(fs.readFileSync(path.join(rd('20261201_090909'), 'runner_results.json'), 'utf8'));
+ok(/sedang dipakai run lain/.test(rr.error || '') && rr.testcases.every(x => x.status === 'BLOCKED'), 'runner web: akun dipegang run lain yang masih hidup -> run berhenti, TC BLOCKED');
 fs.rmSync(P, { recursive: true, force: true });
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

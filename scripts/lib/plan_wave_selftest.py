@@ -15,7 +15,7 @@ TMP = tempfile.mkdtemp(prefix='qa-pw-')
 try:
     fd = os.path.join(TMP, 'projects', 'zp', 'features', 'fx'); os.makedirs(fd)
     md = os.path.join(fd, '02-testcases.md')
-    open(md, 'w').write(tc(1, 'W1 · #003 · 5 mnt', ('[UI] a [PRD §1]', '[DB] b [DB t]', '[API] c [API x]')) + tc(2, 'W0 · #001 · 4 mnt')
+    open(md, 'w').write(tc(1, 'W1 · #003 · 5 mnt · hari 2', ('[UI] a [PRD §1]', '[DB] b [DB t]', '[API] c [API x]')) + tc(2, 'W0 · #001 · 4 mnt · hari 1')
                         + tc(3, 'W4 · #009 · 7 mnt') + tc(4, 'W0 · #002 · 4 mnt'))
     env = {**os.environ, 'QA_DATA_ROOT': TMP}
     run = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_plan.py'), 'init', md, '--platform', 'web', '--role', 'owner', *a],
@@ -29,6 +29,9 @@ try:
     ok(t1.get('layers_selected_not_run') == ['DB'] and t1.get('layers_not_in_scope') == ['API'] and p['layers'] == ['ui', 'db'], 'layer dipilih (DB) vs tidak dipilih (API)')
     out2 = os.path.join(TMP, 'p2.json'); run('--out', out2); p2 = json.load(open(out2))
     ok(len(p2['testcases']) == 4 and 'waves' not in p2 and p2['layers'] == ['ui'], 'tanpa --wave: semua wave; layer default ui')
+    out4 = os.path.join(TMP, 'p4.json'); run('--day', '1', '--out', out4); p4 = json.load(open(out4))
+    ok([t['id'] for t in p4['testcases']] == ['WEB-X-POS-002', 'WEB-X-POS-004', 'WEB-X-POS-003'] and any('hari 2' in n['reason'] for n in p4['not_in_scope']),
+       '--day 1: TC hari lain NOT IN SCOPE; TC tanpa info hari tetap ikut')
     open(md, 'a').write(tc(5, ''))
     out3 = os.path.join(TMP, 'p3.json'); run('--out', out3); p3 = json.load(open(out3))
     ok([t['id'] for t in p3['testcases']][:2] == ['WEB-X-POS-001', 'WEB-X-POS-002'], 'TC tanpa baris Eksekusi (data lama): urutan file dipertahankan')

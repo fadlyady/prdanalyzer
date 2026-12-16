@@ -11,9 +11,9 @@ Aturan (keputusan user 26-27 Nov 2026):
 
   python3 scripts/qa_plan.py init <02-testcases.md> --platform web|android --role <role> [--mode safe|full|full_external|ask]
                                   [--granularity plan|tc|action] [--tc ID,ID] [--include-draft] [--out <plan.json>] [--force]
-                                  [--wave W0,W1] [--layers ui[,db,api,log]]
+                                  [--wave W0,W1] [--day N] [--layers ui[,db,api,log]]
       Wave/urutan dibaca dari baris "- **Eksekusi**: W1 · #012 · …" (qa_exec_plan.py build): TC diurutkan sesuai #, wave lain
-      di luar --wave -> NOT IN SCOPE run ini. --layers (default ui): layer non-UI yang dipilih tetapi tidak dijalankan runner UI
+      di luar --wave (atau di luar hari --day N dari jadwal rencana eksekusi) -> NOT IN SCOPE run ini. --layers (default ui): layer non-UI yang dipilih tetapi tidak dijalankan runner UI
       dicatat di layers_selected_not_run (status maksimal PARTIAL); layer tidak dipilih = layers_not_in_scope.
   python3 scripts/qa_plan.py validate <plan.json>   -> skema, langkah vs TC, deklarasi mutasi & data, drift file TC
   python3 scripts/qa_plan.py summary <plan.json>    -> ringkasan scope, mutasi, aksi device, langkah manual (bahan persetujuan)
@@ -192,6 +192,9 @@ def cmd_init(args):
     include_draft = '--include-draft' in args
     waves = [w.strip().upper() for w in (opt(args, '--wave') or '').split(',') if w.strip()]
     layers = [x.strip().upper() for x in (opt(args, '--layers') or 'ui').split(',') if x.strip()]
+    day = int(opt(args, '--day')) if opt(args, '--day') else None
+    if day:
+        plan['day'] = day
     plan['layers'] = [x.lower() for x in layers]
     if waves:
         plan['waves'] = waves
@@ -200,6 +203,10 @@ def cmd_init(args):
         wave, order = (em.group(1), int(em.group(2))) if em else (None, None)
         if waves and wave and wave not in waves:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'wave {wave} di luar run ini ({",".join(waves)})'})
+            continue
+        dm = re.search(r'hari\s+(\d+)', t.get('eksekusi') or '')
+        if day and dm and int(dm.group(1)) != day:
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'dijadwalkan hari {dm.group(1)} (run hari {day})'})
             continue
         troles = roles_of(t.get('role'))
         if role not in troles:
@@ -229,6 +236,8 @@ def cmd_init(args):
                  'depends_on': depends_of(t), 'steps': steps, 'expected': t.get('expected') or []}
         if wave:
             entry['wave'] = wave; entry['order'] = order
+        if (t.get('resources') or '').strip():
+            entry['resources'] = t['resources'].strip()  # dicatat runner ke runs/resource_usage.jsonl (CS-32)
         if layers_out:
             sel = sorted({x for x in layers_out if x in layers})
             nis = sorted({x for x in layers_out if x not in layers})
@@ -526,6 +535,36 @@ def cmd_add_teardown(args):
     print(f'{made} kasus teardown ditambahkan ke {rel(path_)}. Jalankan validate lalu setujui ulang plan.')
 
 
+def lease_budget_rows(path_, plan, row):
+    """5. lease akun tidak dipegang run lain; 6. kuota akun (resources.yaml) cukup untuk TC plan (CS-32)."""
+    if not plan:
+        return row(5, 'lease akun', True, 'plan tidak terbaca'), row(6, 'kuota akun', True, '-')
+    fdir = os.path.dirname(os.path.dirname(os.path.abspath(path_))); pdir = os.path.dirname(os.path.dirname(fdir))
+    sys.path.insert(0, HERE)
+    import exec_plan as XP  # noqa: E402
+    import qa_resource as QR  # noqa: E402
+    project = XP.read_yaml(os.path.join(pdir, 'project.yaml')); res = XP.read_yaml(os.path.join(pdir, 'resources.yaml'))
+    pf = plan.get('platform', 'web'); role = plan.get('role', '')
+    acc = re.sub(r'^USER_', '', str(plan.get('account') or '')) or XP.account_for(role, pf, project)
+    held = [l for l in QR.read_locks(pdir) if l.get('account') == acc and l['state'] == 'aktif']
+    ok5 = row(5, f'lease akun {acc}', not held, f"dipakai {held[0].get('owner')} ({held[0].get('feature')}/{held[0].get('plan')})" if held else 'bebas')
+    kinds = res.get('kinds') or {}
+    need = {}
+    for c in plan.get('testcases') or []:
+        for k, n, who in XP.parse_resources(c.get('resources')):
+            a2 = acc if (not who or who.lower() == role.lower()) else XP.account_for(who, pf, project)
+            need[(k, a2)] = need.get((k, a2), 0) + n
+    if not need or not kinds:
+        return ok5, row(6, 'kuota akun', True, 'tidak ada Resources di plan' if not need else 'resources.yaml belum ada')
+    used = XP.usage_in_period(XP.read_ledger(fdir), kinds, datetime.now())
+    short = []
+    for (k, a2), n in sorted(need.items()):
+        q = (kinds.get(k) or {}).get('quota_per_day')
+        if q is not None and used.get((k, a2), 0) + n > float(q):
+            short.append(f'{k}@{a2} butuh {n:g}, sisa {float(q) - used.get((k, a2), 0):g}')
+    return ok5, row(6, 'kuota akun cukup untuk plan', not short, '; '.join(short) or ', '.join(f'{k}@{a2} {n:g}' for (k, a2), n in sorted(need.items())))
+
+
 def cmd_ready(args):
     """Gerbang plan siap batch (keputusan user 2026-12-01). Hanya membaca file — tanpa browser/HP, tanpa AI."""
     path_ = args[0]
@@ -573,7 +612,8 @@ def cmd_ready(args):
         except Exception as e:  # noqa: BLE001
             note4 = f'file persetujuan tidak terbaca ({e})'
     row(4, 'persetujuan plan', ok4, note4)
-    ready = ok1 and ok2 and ok3 and ok4
+    ok5, ok6 = lease_budget_rows(path_, plan, row)
+    ready = ok1 and ok2 and ok3 and ok4 and ok5 and ok6
     print(f'# Gerbang plan siap batch — {rel(path_)}\n')
     for n, name, ok, note in rows_out:
         print(f"{n}. [{'OK' if ok else 'BELUM'}] {name}: {note}")

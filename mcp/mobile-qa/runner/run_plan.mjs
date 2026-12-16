@@ -66,6 +66,17 @@ const LOC = QA.resolveRunLocation(ROOT, plan.feature, QA.unassignedRunsDir(ROOT,
 // FASE 2: triase kegagalan, pemutus beruntun per target, run ulang sebagian
 const TRIAGE = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'triage.cjs'));
 const WG = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'wave_gate.cjs'));
+// Lease akun (CS-32): satu akun dipakai satu run di komputer ini; lepas otomatis di akhir run.
+const LEASE = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'lease.cjs'));
+let LEASED = null;
+function takeLease(key) {
+  const account = String(key || '').replace(/^USER_/, '');
+  const pd = (() => { try { return QA.activeProfile(ROOT).projectDir; } catch { return null; } })();
+  if (!account || !pd) return null;
+  const r = LEASE.acquire(pd, account, { feature: plan.feature, plan: path.basename(PLAN_ABS), force: process.argv.includes('--force-lease') });
+  if (!r.ok) throw new Error(`akun ${account} sedang dipakai run lain (${r.holder.owner}, ${r.holder.feature || '-'}/${r.holder.plan || '-'} sejak ${r.holder.since}). Tunggu run itu selesai, atau --force-lease bila yakin sudah berhenti.`);
+  LEASED = { pd, account }; log(`LEASE akun ${account} (sampai run selesai)`); return LEASED;
+}
 const GATE = new WG.WaveGate(plan, { continueOnFail: process.argv.includes('--continue-on-gate-fail'), waves: cliArg('wave') ? cliArg('wave').split(',').map(s => s.trim()).filter(Boolean) : null });
 const REG = TRIAGE.loadRegistry(ROOT, 'android');
 const ONLY = cliArg('only') ? new Set(cliArg('only').split(',').map(x => x.trim()).filter(Boolean)) : null;
@@ -306,6 +317,7 @@ try {
   out.login = await call('qa_login_role', { role: plan.role, suffix: acct || undefined });
   log(`LOGIN ${out.login.status} (${out.login.credentialKey})`);
   if (out.login.status !== 'PASSED') throw new Error('login role ' + plan.role + ' tidak terverifikasi: ' + (out.login.reason || out.login.error || out.login.status));
+  takeLease(out.login.credentialKey);
   const pre = await call('qa_navigate_home');
   if (!pre.ok) throw new Error(`Pre-flight home gagal (${pre.method}): ${pre.reason || 'layar home tidak dikenali'} — run dihentikan agar tidak menghasilkan FAILED palsu.`);
   log(`HOME OK (${pre.method}) "${pre.screen?.title}"`);
@@ -330,6 +342,7 @@ finally {
     for (const c of plan.teardown) { try { out.teardown.push(await runCase(c, 'setup')); } catch (e) { out.teardown.push({ id: c.id, status: 'SETUP GAGAL', notes: [e.message] }); } }
   }
   out.close = await call('qa_close_app', { keepAppRunning: true }).catch(e => ({ error: e.message }));
+  if (LEASED) LEASE.release(LEASED.pd, LEASED.account);
   await client.close();
 }
 // ---- laporan ----
@@ -372,6 +385,7 @@ fs.writeFileSync(path.join(dir, 'run_results.json'), JSON.stringify(out, null, 2
 const TRI = TRIAGE.writeTriage(dir, { results: out.testcases, platform: 'android', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });
 report.triage = TRI.counts; if (ONLY) report.only = [...ONLY];
 report.waves = GATE.summary(out.testcases); out.waves = report.waves;
+if (LEASED) { const n = LEASE.recordUsage(path.dirname(path.dirname(PLAN_ABS)), out.testcases, plan.testcases, { account: LEASED.account, role: plan.role, runId: path.basename(dir) }); if (n) log(`Pemakaian kuota dicatat: ${n} baris -> runs/resource_usage.jsonl`); }
 if (report.waves && report.waves.gate.tripped) log(`\nGATE W0 GAGAL: ${report.waves.gate.failed.join(', ')}${report.waves.gate.continued ? ' (dilanjutkan)' : ' — wave berikutnya BLOCKED'}`);
 fs.writeFileSync(path.join(dir, 'report_data.json'), JSON.stringify(report, null, 2));
 const ts = path.basename(dir).match(/\d{8}_\d{6}$/)?.[0] || Date.now();
