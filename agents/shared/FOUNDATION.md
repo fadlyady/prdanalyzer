@@ -61,4 +61,6 @@ User yang menjalankan workflow adalah reviewer dan pemutus verdict (penghubung Q
 - Modul API (rancangan): `agents/shared/standards/api-module-design.md`
 - Strategi eksekusi: `agents/shared/standards/execution-plan.md`
 - Kontrak & penamaan artefak (Tool A ↔ Tool B): `agents/shared/standards/artifacts.md`
+- Kontrak eksekutor (aturan alat eksekusi yang dicek saat TC dibuat): `agents/shared/standards/executor-contract.md`
+- Penulisan skill: `agents/shared/standards/skill-authoring.md`
 - Log keputusan berstatus: `agents/shared/DECISIONS.md` (setiap perubahan aturan = satu entri + perubahan di satu tempat)

@@ -41,7 +41,11 @@
     "qa:exec-plan": "python3 scripts/qa_exec_plan.py",
     "qa:manual-import": "python3 scripts/qa_manual_results.py import",
     "qa:resource": "python3 scripts/qa_resource.py",
-    "qa:tc-template": "python3 scripts/tc_template.py"
+    "qa:tc-template": "python3 scripts/tc_template.py",
+    "qa:analysis-check": "python3 scripts/qa_analysis_check.py",
+    "qa:knowledge": "python3 scripts/qa_knowledge.py coverage",
+    "qa:tc-selfcheck": "python3 scripts/qa_tc_selfcheck.py",
+    "qa:env": "python3 scripts/qa_env_check.py"
   },
   "repository": {
     "type": "git",

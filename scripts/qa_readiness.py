@@ -172,7 +172,8 @@ def cmd_tc(args):
     # template Excel (D-030) & strategi eksekusi (execution-plan.md §9) ikut diperiksa di tahap generate
     gates = []
     for label, cmd in (('Template test case (tc_template.py check)', ['tc_template.py', 'check']),
-                       ('Strategi eksekusi (qa_exec_plan.py check)', ['qa_exec_plan.py', 'check', feat_dir])):
+                       ('Strategi eksekusi (qa_exec_plan.py check)', ['qa_exec_plan.py', 'check', feat_dir]),
+                       ('Kontrak eksekutor (qa_tc_selfcheck.py)', ['qa_tc_selfcheck.py', src])):
         r = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:], capture_output=True, text=True)
         gates.append((label, r.returncode, (r.stdout + r.stderr).strip().splitlines()))
     md += ['', '## Template & strategi eksekusi', '']

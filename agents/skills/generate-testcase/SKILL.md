@@ -51,8 +51,11 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
    `Depends on` (bila alur lintas role), `Test data`, strategi eksekusi (`Exec class`, `Integrasi`, `Mode`, `Setup group`,
    `Resources`, `Window` — §Aturan inti), `Precondition`, `Steps` (mutasi diberi `[MUTATION:<jenis>]`), `Expected` per layer
    dengan label sumber. Baris `Eksekusi` **tidak** diisi; skrip yang menulisnya.
-6. **Kebutuhan data.** `python3 scripts/qa_readiness.py tc <02-testcases.md>` → `01-data-requirements.md` (juga memeriksa
-   template & strategi eksekusi). Item "Kurang" ditunjukkan ke user; yang sengaja di-skip → ulang dengan `--mark-blocked`.
+6. **Kebutuhan data & kelayakan eksekusi.** `python3 scripts/qa_readiness.py tc <02-testcases.md>` → `01-data-requirements.md`.
+   Skrip ini juga menjalankan `tc_template.py check`, `qa_exec_plan.py check`, dan `qa_tc_selfcheck.py` (kontrak eksekutor:
+   role dikenal, label `[MUTATION]` tidak lebih ringan dari klasifikasi engine, update/delete menyebut data/TAG, penerima external
+   dari `.secrets`, format `Blocked by`). Perbaiki error; peringatan yang relevan diperbaiki di TC sebelum diserahkan.
+   Item "Kurang" ditunjukkan ke user; yang sengaja di-skip → ulang dengan `--mark-blocked`.
 7. **Rencana eksekusi.** `python3 scripts/qa_exec_plan.py build <folder fitur> [--layers ui,db] [--platform web]`.
    Error `check` (siklus, Depends on hilang, smoke bergantung non-smoke, integrasi tanpa alasan) diperbaiki di file TC lalu
    build ulang. Peringatan dilaporkan apa adanya.
@@ -105,4 +108,4 @@ File: 02-testcases.md · 02-testcases.xlsx (VERIFY OK) · 03-execution-plan.md/.
 - `references/adversarial.md` — format & contoh kandidat adversarial untuk langkah 4.
 - `references/navigation-grounding.md` — grounding UI 3 sumber, penanganan konflik, modul tanpa dokumentasi.
 - `references/examples.md` — satu TC baik dan satu buruk beserta alasannya.
-- `agents/shared/standards/testcase.md`, `execution-plan.md`, `artifacts.md`, `status-verdict-evidence.md`.
+- `agents/shared/standards/testcase.md`, `execution-plan.md`, `executor-contract.md`, `artifacts.md`, `status-verdict-evidence.md`.
