@@ -61,6 +61,10 @@ def main(argv):
             tpl = open(os.path.join(qa_paths.path('feature_template'), '00-scope.md'), encoding='utf-8').read()
             tpl = tpl.replace('{{feature}}', f).replace('{{alias}}', alias).replace('{{date}}', date.today().isoformat()).replace('{{runner}}', runner_name())
             open(scope, 'w', encoding='utf-8').write(tpl)
+        ov = os.path.join(d, 'test-data', 'sets.yaml')
+        if not os.path.exists(ov):
+            open(ov, 'w', encoding='utf-8').write('# Data uji KHUSUS fitur ini (overlay di atas projects/<slug>/data/sets.yaml; nilai di sini menang).\n'
+                                                 '# Data lintas fitur / yang dirujuk selector registry tetap di sets.yaml project. Tanpa PII asli; orang/nomor -> .secrets.\nstaging:\n')
         idx = os.path.join(d, 'runs', 'index.json')
         if not os.path.exists(idx):
             json.dump({'alias': alias, 'feature': f, 'runs': []}, open(idx, 'w'), indent=2)

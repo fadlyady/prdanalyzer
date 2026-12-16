@@ -575,7 +575,8 @@ H.qa_execute_action = async (args) => {
       case 'uncheck': await locator.uncheck({ timeout: 10000 }); break;
       case 'hover': await locator.hover({ timeout: 10000 }); break;
       case 'press': await locator.press(value || 'Enter', { timeout: 10000 }); break;
-      case 'keyboard': await page.keyboard.press(value || 'Escape'); break;
+      // Deret angka (PIN/OTP per-kotak, mis. {{secret:PIN_OWNER_1}} atau "0000") diketik per karakter; selain itu = satu tombol.
+      case 'keyboard': { const kv = value || 'Escape'; if (/^[0-9]{2,12}$/.test(kv)) await page.keyboard.type(kv, { delay: 80 }); else await page.keyboard.press(kv); break; }
       case 'reload': await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }); break;
       case 'scroll': if (locator) await locator.scrollIntoViewIfNeeded({ timeout: 10000 }); else await page.mouse.wheel(0, /up/i.test(value || '') ? -800 : 800); break;
       case 'wait_for_selector': await locator.waitFor({ state: 'visible', timeout: 10000 }); break;

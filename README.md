@@ -61,6 +61,10 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
 | M7 Dokumen formal | `convert-document` / `convert-with-calculation` | `.docx` / `.pdf` |
 | M8 Learning | `qa-review-learning` | `qa-learnings.md` / `projects/<slug>/learnings.md` |
 
+**Eksekusi dua fase (web & mobile):** fase 1 = eksplorasi interaktif lewat MCP *hanya* untuk target yang belum terbukti;
+fase 2 = runner batch tanpa AI. Urutan run: `npm run qa:ready -- <plan>` (gerbang) → `npm run qa:run:web -- <plan>` /
+`npm run qa:run:mobile -- <plan>` → baca `<run>/triage.md` → eksplorasi terarah bila perlu → run ulang `--only <TC>`.
+
 Panduan langkah demi langkah: `docs/PANDUAN_PENGGUNAAN_QA_SKILLS.md`.
 
 ## Yang tidak pernah di-commit

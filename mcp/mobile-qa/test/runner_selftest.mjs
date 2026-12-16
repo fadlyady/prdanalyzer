@@ -53,6 +53,20 @@ const r2 = run({ FAKE_PLAN_REJECT: '1' }, '20261127_020202'); const d2 = read('2
 ok(d2.roles.agent.filter(x => x.status === 'BLOCKED').length >= 11 && !d2.roles.agent.some(x => /^PASSED|^FAILED/.test(x.status)), 'runner: plan belum disetujui -> tidak ada yang dijalankan (semua BLOCKED)');
 const r3 = run({ FAKE_LOGIN: 'ALREADY_LOGGED_IN_OR_UNKNOWN' }, '20261127_030303'); const d3 = read('20261127_030303');
 ok(!d3.roles.agent.some(x => /^PASSED|^FAILED/.test(x.status)), 'runner: akun tidak terverifikasi (sesi lama) -> tidak ada TC dijalankan');
+// ---- FASE 2: triase, pemutus beruntun per target, --only ----
+const tcm = (id, label) => ({ id, title: id, priority: 'P2', expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { label } }), step('E1', { tcExpected: 1, assert: 'visible', expected: 'X' })] });
+const plan2 = { ...plan, blocked: [], not_in_scope: [], testcases: [tcm('MOB-S-001', 'MISSING'), tcm('MOB-S-002', 'MISSING'), tcm('MOB-S-003', 'MISSING'), tcm('MOB-S-004', 'MISSING'), tcm('MOB-S-005', 'ADA'), { ...plan.testcases[8] }] };
+const pf2 = path.join(F, 'plans', 'mobdemo2.android.agent.plan.json'); fs.writeFileSync(pf2, JSON.stringify(plan2));
+spawnSync('node', [path.join(here, '../runner/run_plan.mjs'), pf2], { cwd: path.join(here, '..'), encoding: 'utf8', env: { ...process.env, QA_ACTIVE_PROFILE: 'ZZ_SELFTEST', QA_WORKSPACE_ROOT: ROOT, QA_MOBILE_MCP_SERVER: path.join(here, 'fake-mcp.mjs'), FAKE_TS: '20261201_050505' } });
+const d5 = read('20261201_050505'); const s5 = Object.fromEntries(d5.roles.agent.map(x => [x.id, x]));
+ok(['MOB-S-001', 'MOB-S-002', 'MOB-S-003'].every(id => s5[id].status === 'BLOCKED' && s5[id].triage === 'selector'), 'runner mobile: target tidak ditemukan -> BLOCKED [selector] (bukan FAILED), runner lanjut');
+ok(s5['MOB-S-004'].status === 'BLOCKED' && /pemutus beruntun/.test(s5['MOB-S-004'].notes) && s5['MOB-S-005'].status === 'PASSED', 'runner mobile: pemutus beruntun per target (3x) -> TC berikutnya dengan target sama dilewati, target lain tetap jalan');
+ok(s5['MOB-FAIL-001'].status === 'FAILED' && s5['MOB-FAIL-001'].triage === 'product', 'runner mobile: assertion gagal -> FAILED [product]');
+const T5 = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_mobdemo_20261201_050505', 'triage.json'), 'utf8'));
+ok(T5.counts.selector === 4 && T5.explore_targets.length === 1 && /--only/.test(T5.rerun_command), 'runner mobile: triage.json (kategori, target eksplorasi unik, perintah --only)');
+spawnSync('node', [path.join(here, '../runner/run_plan.mjs'), pf2, '--only', 'MOB-S-005'], { cwd: path.join(here, '..'), encoding: 'utf8', env: { ...process.env, QA_ACTIVE_PROFILE: 'ZZ_SELFTEST', QA_WORKSPACE_ROOT: ROOT, QA_MOBILE_MCP_SERVER: path.join(here, 'fake-mcp.mjs'), FAKE_TS: '20261201_060606' } });
+const d6 = read('20261201_060606');
+ok(d6.roles.agent.map(x => x.id).join(',') === 'MOB-S-005' && d6.only && d6.only[0] === 'MOB-S-005', 'runner mobile: --only hanya menjalankan & mencatat TC yang diminta');
 fs.rmSync(P, { recursive: true, force: true });
 if (failN) { console.log(r1.stdout.slice(-3000)); }
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

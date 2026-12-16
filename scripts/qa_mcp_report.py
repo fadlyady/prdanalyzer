@@ -67,10 +67,22 @@ def main():
         for line in open(lp, encoding='utf-8'):
             try: ledger.append(json.loads(line))
             except Exception: pass  # noqa: E701
-    # TC plan yang tidak tercatat hasilnya -> BLOCKED (tidak hilang dari laporan)
+    # TC plan yang tidak tercatat hasilnya -> BLOCKED (tidak hilang dari laporan).
+    # Run sebagian (runner batch --only): TC di luar subset TIDAK diisi, agar hasil run lain tidak tertimpa.
+    runner = load(os.path.join(run, 'runner_results.json'), {}) or {}
+    only = set(runner.get('only') or [])
     if plan:
         have = {r['id'] for r in res}
+        if not only:
+            for b in plan.get('blocked') or []:
+                if b['id'] not in have:
+                    res.append({'id': b['id'], 'title': b.get('title', ''), 'priority': b.get('priority'), 'status': 'BLOCKED', 'failure_category': 'data', 'notes': f"Tidak dijalankan: {b.get('reason', '')}"}); have.add(b['id'])
+            for n in plan.get('not_in_scope') or []:
+                if n['id'] not in have:
+                    res.append({'id': n['id'], 'title': n.get('title', ''), 'priority': None, 'status': 'NOT IN SCOPE', 'notes': f"Run role {plan.get('role')}: {n.get('reason', '')}"}); have.add(n['id'])
         for c in plan.get('testcases') or []:
+            if only and c['id'] not in only:
+                continue
             if c['id'] not in have:
                 res.append({'id': c['id'], 'title': c.get('title', ''), 'priority': c.get('priority'), 'status': 'BLOCKED', 'failure_category': 'script',
                             'notes': 'Ada di plan yang disetujui tetapi hasilnya tidak dicatat (qa_record_result) — dianggap BLOCKED.'})

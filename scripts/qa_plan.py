@@ -13,6 +13,10 @@ Aturan (keputusan user 26-27 Nov 2026):
                                   [--granularity plan|tc|action] [--tc ID,ID] [--include-draft] [--out <plan.json>] [--force]
   python3 scripts/qa_plan.py validate <plan.json>   -> skema, langkah vs TC, deklarasi mutasi & data, drift file TC
   python3 scripts/qa_plan.py summary <plan.json>    -> ringkasan scope, mutasi, aksi device, langkah manual (bahan persetujuan)
+  python3 scripts/qa_plan.py ready <plan.json> [--alias A] [--no-readiness]
+                                  -> GERBANG "plan siap batch" (fase 2 tanpa AI): validate + target di registry verified/probed
+                                     + readiness data/env + persetujuan. Lolos = langsung jalankan runner; tidak lolos = daftar
+                                     target yang perlu dieksplorasi (fase 1) saja. Exit 0 = siap.
   python3 scripts/qa_plan.py migrate <plan-lama.json> --testcases <02-testcases.md> --role <role>   (plan mobile lama -> v1)
   python3 scripts/qa_plan.py add-teardown <plan.json> [--flow <kunci flow registry>] [--alias <ALIAS>]
                                   -> tambah kasus teardown (mis. nonaktifkan data terjadwal) untuk data mutation.lifecycle="scheduled"
@@ -20,6 +24,7 @@ Aturan (keputusan user 26-27 Nov 2026):
 Plan sebagai kontrak (2026-12-01):
   - fill/select/upload WAJIB punya "value" (kunci nilai). Nilai/target boleh memuat {{TAG}}, {{secret:KEY}}, {{secret:KEY#n.name|phone}},
     {{date:+35d|iso|id-long|dd/mm/yyyy|months-ahead}} — diresolve guard saat run. {{data.*}} wajib sudah diganti nilainya.
+    Teks literal berkurung kurawal ganda (parameter template WhatsApp) ditulis {{lit:1}} / {{lit:nama}} -> diketik "{{1}}" / "{{nama}}".
   - Data penerima/orang dari .secrets TIDAK boleh ditulis literal di plan (pakai {{secret:...}}); key yang dirujuk harus ada.
   - mutation: {category, record?, lifecycle? (sent|scheduled|permanent|none), keep?, teardown?}; record = data yang boleh
     diubah/dihapus (pengganti aturan jendela TAG). Langkah boleh punya "optional": true dan "check": [{assert, expected, target?}].
@@ -45,7 +50,7 @@ PLATFORM_PREFIX = {'WEB': 'web', 'MOB': 'android', 'MOBILE': 'android', 'AND': '
 
 
 REF_RX = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
-REF_OK = re.compile(r'^(TAG|secret:[A-Z0-9_]+(#\d+(\.(name|phone))?)?|date:[+-]?\d+\s*[dwm]?(\s*\|\s*(iso|id-long|dd/mm/yyyy|months-ahead))?)$', re.I)
+REF_OK = re.compile(r'^(TAG|lit:[^}]+|secret:[A-Z0-9_]+(#\d+(\.(name|phone))?)?|date:[+-]?\d+\s*[dwm]?(\s*\|\s*(iso|id-long|dd/mm/yyyy|months-ahead))?)$', re.I)
 ASSERTS = ['visible', 'hidden', 'not_visible', 'contains_text', 'text_visible', 'text_not_visible', 'value_equals', 'attribute_equals',
            'count_equals', 'enabled', 'disabled', 'url_contains', 'toast_seen']
 LIFECYCLES = ['sent', 'scheduled', 'permanent', 'none']
@@ -186,7 +191,7 @@ def cmd_init(args):
         if role not in troles:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'role {", ".join(troles) or "(kosong)"} — jalankan di run role tersebut'})
             continue
-        why = not_ready_reason(t)
+        why = not_ready_reason(t, platform)
         if why and not (include_draft and why.startswith('Status')):
             plan['blocked'].append({'id': t['id'], 'title': t.get('title', ''), 'priority': t.get('priority', ''), 'reason': why})
             continue
@@ -456,8 +461,7 @@ def cmd_add_teardown(args):
         sys.exit(f'Registry selector tidak ada: {rel(sel_dir)}/')
     reg = qa_paths.load_registry(sel_dir, alias)
     try:
-        import yaml  # noqa: F401
-        sets = (yaml.safe_load(open(qa_paths.project_path('data_sets', alias), encoding='utf-8')) or {}).get('staging', {})
+        sets = qa_paths.load_sets(alias, qa_paths.feature_dir_of(path_))[0]  # project + overlay fitur
     except Exception:  # noqa: BLE001
         sets = {}
 
@@ -499,6 +503,75 @@ def cmd_add_teardown(args):
     print(f'{made} kasus teardown ditambahkan ke {rel(path_)}. Jalankan validate lalu setujui ulang plan.')
 
 
+def cmd_ready(args):
+    """Gerbang plan siap batch (keputusan user 2026-12-01). Hanya membaca file — tanpa browser/HP, tanpa AI."""
+    path_ = args[0]
+    alias = opt(args, '--alias') or secrets_env()[0]
+    if not alias: sys.exit('--alias wajib (atau QA_ACTIVE_PROFILE di .env).')
+    plan, errs, warns = validate(path_)
+    rows_out = []
+    def row(n, name, ok, note):
+        rows_out.append((n, name, ok, note)); return ok
+    ok1 = row(1, 'validate (kontrak plan)', not errs, f'{len(errs)} error' + (f' — {errs[0]}' if errs else '') + (f' | {len(warns)} peringatan' if warns else ''))
+    # 2. cakupan selector
+    sys.path.insert(0, HERE)
+    import qa_selectors as qs  # noqa: E402
+    try:
+        cov = qs.coverage(alias, path_) if plan else []
+    except SystemExit as e:  # sets.yaml tanpa blok env dsb.
+        cov = []; errs.append(str(e))
+    bad = [r for r in cov if r['status'] in ('BARU', 'BELUM_TERBUKTI', 'STALE')]
+    dyn = [r for r in cov if r['status'] == 'DINAMIS']
+    cnt = {}
+    for r in cov: cnt[r['status']] = cnt.get(r['status'], 0) + 1
+    ok2 = row(2, 'target selector terbukti (verified/probed)', bool(cov) and not bad or (not cov and plan is not None),
+              ', '.join(f'{k} {v}' for k, v in sorted(cnt.items())) or 'tidak ada target')
+    # 3. readiness data & env
+    ok3 = True
+    if '--no-readiness' in args:
+        row(3, 'readiness data & env', True, 'dilewati (--no-readiness)')
+    else:
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'qa_readiness.py'), 'run', path_], capture_output=True, text=True)
+        last = (r.stdout.strip().splitlines() or [''])[-1]
+        ok3 = row(3, 'readiness data & env', r.returncode == 0, last[:160])
+    # 4. persetujuan (HMAC diverifikasi server/runner saat qa_load_plan)
+    ap_p = re.sub(r'\.json$', '', path_) + '.approval.json'
+    ok4 = False; note4 = 'belum disetujui — node scripts/qa_plan_approve.mjs ' + rel(path_)
+    if os.path.isfile(ap_p):
+        try:
+            ap = json.load(open(ap_p, encoding='utf-8'))
+            sha = hashlib.sha256(open(path_, 'rb').read()).hexdigest()
+            exp = ap.get('expires_at')
+            if ap.get('plan_sha256') != sha: note4 = 'plan berubah setelah disetujui — setujui ulang'
+            elif exp and datetime.fromisoformat(exp.replace('Z', '+00:00')).timestamp() < datetime.now().timestamp(): note4 = f'persetujuan kedaluwarsa ({exp}) — setujui ulang'
+            elif ap.get('decision') != 'approved': note4 = 'status persetujuan bukan approved'
+            else: ok4 = True; note4 = f"disetujui {ap.get('approved_by', '-')} s/d {exp or '-'}"
+        except Exception as e:  # noqa: BLE001
+            note4 = f'file persetujuan tidak terbaca ({e})'
+    row(4, 'persetujuan plan', ok4, note4)
+    ready = ok1 and ok2 and ok3 and ok4
+    print(f'# Gerbang plan siap batch — {rel(path_)}\n')
+    for n, name, ok, note in rows_out:
+        print(f"{n}. [{'OK' if ok else 'BELUM'}] {name}: {note}")
+    if dyn:
+        print(f'\nCatatan: {len(dyn)} target dinamis (posisi/near) di-resolve saat run — tidak butuh registry, confidence maks. LOW.')
+    if bad:
+        print('\n## FASE 1 hanya untuk target berikut (eksplorasi terarah, read-only)')
+        by_page = {}
+        for r in bad: by_page.setdefault(r.get('page') or '-', []).append(r)
+        for pg, rs in by_page.items():
+            print(f'- halaman {pg}:')
+            for r in rs[:40]:
+                print(f"    {r['tc']}/{r['step']}: {r['status']} {json.dumps(r['target'], ensure_ascii=False)}{' (' + r['element'] + ' ' + str(r['confidence']) + ')' if r['element'] else ''}")
+        web = (plan or {}).get('platform', 'web') == 'web'
+        print('\nLangkah fase 1: ' + ('qa_probe_targets (read-only) per halaman -> python3 scripts/qa_selectors.py harvest-probe --alias ' + alias + ' --run <run>'
+              if web else 'qa_inspect_screen / mcp/mobile-probe -> update_ui_knowledge.py -> python3 scripts/qa_selectors.py sync-mobile --alias ' + alias) + ' -> ulangi gerbang.')
+    runner = 'mcp/browser-qa/runner/run_plan.mjs' if (plan or {}).get('platform', 'web') == 'web' else 'mcp/mobile-qa/runner/run_plan.mjs'
+    print(f"\n{'SIAP BATCH' if ready else 'BELUM SIAP'}" + (f' — jalankan: node {runner} {rel(path_)}' if ready else ''))
+    sys.exit(0 if ready else 1)
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__); sys.exit(1)
@@ -509,6 +582,8 @@ def main():
         return cmd_add_teardown(args)
     if cmd == 'migrate':
         return cmd_migrate(args)
+    if cmd == 'ready':
+        return cmd_ready(args)
     plan, errs, warns = validate(args[0])
     if cmd == 'validate':
         for w in warns: print(f'PERINGATAN: {w}')

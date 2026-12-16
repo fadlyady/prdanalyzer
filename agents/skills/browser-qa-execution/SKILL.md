@@ -35,6 +35,25 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
 
 ---
 
+## 0. Model Dua Fase — Eksplorasi vs Eksekusi (WAJIB, keputusan user 2026-12-01)
+
+Acuan: `claude/explore-vs-batch-execution-design-20261201.md`. Tujuannya agar run cepat: AI tidak menjalankan langkah satu per satu saat testing.
+
+| Fase | Siapa | Alat | Kapan |
+| --- | --- | --- | --- |
+| **Fase 1 — Eksplorasi** (grounding UI, cari/konfirmasi selector, debug) | AI, interaktif, read-only/safe | MCP `browser-qa-guard` (`qa_snapshot`, `qa_probe_targets`, `qa_read_text`, `qa_get_page_signals`) | **Hanya** bila gerbang menyebut target BARU / belum terbukti / stale, atau user menyatakan ada build/deploy UI baru, atau triase run sebelumnya meminta |
+| **Gerbang "plan siap batch"** | Skrip (hanya baca file, detik) | `python3 scripts/qa_plan.py ready <plan>` | Setiap sebelum run |
+| **Fase 2 — Eksekusi** | Runner batch, **tanpa AI** | `node mcp/browser-qa/runner/run_plan.mjs <plan> [--only ID,ID]` | Setelah gerbang SIAP BATCH |
+| **Triase** | AI membaca hasil | `<run>/triage.md` | Setelah run selesai |
+
+Aturan:
+1. **Jangan memulai eksplorasi bila gerbang SIAP BATCH.** Langsung jalankan runner. Plan yang TC-nya tidak berubah dipakai ulang (cukup persetujuan ulang bila kedaluwarsa).
+2. Gerbang lolos bila: `validate` VALID, semua target langkah ada di registry `projects/<slug>/knowledge/web/selectors/` dengan status `verified`/`probed`, `qa_readiness.py run` SIAP, plan disetujui. Bila tidak lolos, gerbang mencetak **daftar target saja** — fase 1 hanya untuk daftar itu (bukan menelusuri ulang skenario), lalu `qa_selectors.py harvest-probe`/`harvest`, lalu ulangi gerbang.
+3. Runner **tidak pernah berimprovisasi**: langkah gagal → TC dihentikan + kategori, TC berikutnya lanjut. Kategori: `product` (assertion gagal → FAILED), `selector` (target tidak ditemukan/ambigu → BLOCKED), `ui-change-or-defect` (target yang dulu verified hilang → BLOCKED, triase dulu: UI berubah atau fitur rusak — jangan langsung dianggap salah selector), `data`/`environment` (BLOCKED, perbaiki lewat readiness), `guard` (PLAN_VIOLATION → BLOCKED, perbaiki plan).
+4. Run berhenti total hanya bila login/akun gagal, env tidak bisa diakses, persetujuan ditolak/dihentikan, atau sesi putus. Pemutus beruntun (default 3, `--breaker N`): N TC berturut-turut gagal selector di halaman yang sama → sisa TC yang masuk halaman itu BLOCKED tanpa dijalankan; halaman lain tetap jalan.
+5. Setelah run: baca `triage.md` → fase 1 hanya untuk target di daftar eksplorasi → `qa_selectors.py harvest-probe`/`harvest` → `node mcp/browser-qa/runner/run_plan.mjs <plan> --only <TC terdampak>`. Hasil TC lain tidak diulang dan tidak ditimpa.
+6. Selector & registry milik project: target yang terbukti di satu fitur dipakai fitur lain. Runner memperbarui registry otomatis setelah run (`qa_selectors.py harvest` + `render`).
+
 ## 1. Lokasi Berkas & Arsitektur Direktori (*File Architecture*)
 
 - **Sumber Test Case (Wajib Berformat `.md`)**:
@@ -55,7 +74,7 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
 - **Konfigurasi Environment & Kredensial Role**:
   `.secrets/<ALIAS>.env` (profil aktif dari `.secrets/<ALIAS>.env` → `QA_ACTIVE_PROFILE`) (memuat variabel target URL seperti `BASE_URL`, `STAGING_URL`, atau `E2E_BASE_URL_STAGING`, serta kredensial `USER_<ROLE>_<n>`, `PASS_<ROLE>_<n>`).
 - **Mesin Eksekusi & Guard (Dual Engine)**:
-  - **Primary Engine (Hard Guardrail via MCP)**: `browser-qa-guard` MCP Server (`mcp/browser-qa/src/index.js`) — jalur utama untuk hasil yang akurat.
+  - **Engine & guard: `browser-qa-guard` MCP Server** (`mcp/browser-qa/src/index.js`) — dipakai dua cara: (a) **fase 1** interaktif oleh AI (eksplorasi, konfirmasi selector, debug triase); (b) **backend runner batch fase 2** `mcp/browser-qa/runner/run_plan.mjs` (guard, kunci plan, audit identik).
     * `qa_check_browser_state`: port CDP 9222 & daftar tab (path saja, host disamarkan) (Gate 2).
     * `qa_init_browser`: luncurkan/sambung Chrome dengan `urlVar` (nama variabel URL di file rahasia profil — AI tidak perlu tahu host), domain allowlist, network guard (Gate 2/4).
     * `qa_list_available_roles` / `qa_login_role`: role tersamar; login diisi server lalu **diverifikasi** (`LOGIN_OK`/`LOGIN_FAILED`); role ambigu → `NEEDS_DECISION` (Gate 3).
@@ -67,8 +86,10 @@ Skill ini dirancang bersifat **100% Universal, Domain-Agnostic, & Cross-Device P
     * `qa_assert_element`: visible, not_visible, contains_text, text_visible, text_not_visible, value_equals, attribute_equals, count_equals, enabled, disabled, url_contains — hasil `PASSED/FAILED` + nilai aktual + screenshot saat gagal (Gate 5).
     * `qa_record_result`: hasil akhir per TC → `run_results.json` (Gate 5). `qa_get_page_signals`: console error & request gagal (bahan `failure_category`).
     * `qa_capture_evidence`, `qa_get_mutation_ledger`, `qa_reset_session` (Gate 6: buang sesi aktif → sesi kosong baru; ganti role cukup `qa_login_role`, sesi terpisah per akun), `qa_close_browser` (tulis `plan_conformance.json`, `network_signals.json`, reset ke safe).
-  - **Fallback Engine (Local CLI Scripts)**:
-    * Universal Agnostic Executor: `./agents/skills/browser-qa-execution/scripts/universal_executor.js`
+  - **Runner & skrip lokal**:
+    * **Runner plan web (fase 2, jalur utama run)**: `node mcp/browser-qa/runner/run_plan.mjs <plan> [--only ID,ID] [--skip-setup] [--skip-teardown] [--breaker 3]` — hasil `runs/<run>/` + `triage.json/md` + laporan (`qa_mcp_report.py`) + harvest selector otomatis.
+    * Gerbang: `python3 scripts/qa_plan.py ready <plan>`.
+    * (LEGACY) Universal Agnostic Executor untuk TC .md tanpa plan: `./agents/skills/browser-qa-execution/scripts/universal_executor.js` — tidak dipakai untuk run baru.
     * Test Runner Bridge & Chrome Auto-Discovery: `./agents/skills/browser-qa-execution/scripts/test_runner_bridge.js`
     * Test Case Parser: `./agents/skills/browser-qa-execution/scripts/parse_testcase.py`
     * Excel to Markdown Converter: `./agents/skills/browser-qa-execution/scripts/convert_to_md_testcase.py`
@@ -309,9 +330,9 @@ Layer DB **tidak** divalidasi otomatis karena butuh detail tabel/kolom/kondisi y
 - Hasil DB yang lolos boleh menaikkan status PARTIAL (karena DB) menjadi PASSED; cantumkan query read-only yang dipakai di laporan.
 
 ### Fase 3: Eksekusi Universal & Heuristik Aksi Agnostik
-**Jalur utama (akurat): MCP** — per TC: `qa_snapshot` → aksi sesuai langkah (target semantik) → `qa_assert_element` untuk **setiap** expected `[UI]` → `qa_record_result` (status standar; FAILED + `failure_category` dari bukti, `qa_get_page_signals` membantu membedakan product/environment). Expected yang tidak bisa diverifikasi (tidak ada teks/elemen teramati) → maksimal `PASSED (LOW CONFIDENCE)` atau `PARTIAL TEST WITH REASON`, jangan PASSED.
+**Jalur utama: runner batch fase 2** — `python3 scripts/qa_plan.py ready <plan>` lalu `node mcp/browser-qa/runner/run_plan.mjs <plan>` (lihat bagian 0). **MCP interaktif per TC** hanya untuk fase 1 (target BARU/belum terbukti/stale dari gerbang atau triase) dan debug; urutannya: `qa_snapshot` → aksi sesuai langkah (target semantik) → `qa_assert_element` untuk **setiap** expected `[UI]` → `qa_record_result` (status standar; FAILED + `failure_category` dari bukti, `qa_get_page_signals` membantu membedakan product/environment). Expected yang tidak bisa diverifikasi (tidak ada teks/elemen teramati) → maksimal `PASSED (LOW CONFIDENCE)` atau `PARTIAL TEST WITH REASON`, jangan PASSED.
 
-**Runner CLI `scripts/universal_executor.js` (strict, untuk TC berpola sederhana)**: langkah yang tidak dikenali → `BLOCKED`; elemen/menu/opsi tidak ditemukan → `FAILED` + screenshot; teks dalam tanda kutip di Expected `[UI]` diverifikasi (termasuk "… tidak tampil"); expected tanpa teks teramati → `PARTIAL`; layer API/DB → `NOT IN SCOPE`; domain guard aktif; kredensial ambigu / >1 variabel URL → berhenti dan minta `--credential-<role>=` / `--url-var=`; tab yang ada tidak dipakai/ditutup; setiap akun berjalan di sesi terisolasi sendiri; setiap TC dimulai dari halaman awal yang dimuat ulang (`--no-reset-between-tc` untuk mematikan); akun role yang belum ada di profil → `BLOCKED`.
+**(LEGACY) Runner CLI `scripts/universal_executor.js` (TC .md tanpa plan; tidak dipakai untuk run baru)**: langkah yang tidak dikenali → `BLOCKED`; elemen/menu/opsi tidak ditemukan → `FAILED` + screenshot; teks dalam tanda kutip di Expected `[UI]` diverifikasi (termasuk "… tidak tampil"); expected tanpa teks teramati → `PARTIAL`; layer API/DB → `NOT IN SCOPE`; domain guard aktif; kredensial ambigu / >1 variabel URL → berhenti dan minta `--credential-<role>=` / `--url-var=`; tab yang ada tidak dipakai/ditutup; setiap akun berjalan di sesi terisolasi sendiri; setiap TC dimulai dari halaman awal yang dimuat ulang (`--no-reset-between-tc` untuk mematikan); akun role yang belum ada di profil → `BLOCKED`.
 
 **Sinkronisasi halaman & data (runner CLI)**: setelah navigasi menu, runner memverifikasi halaman tujuan benar-benar terbuka (path/judul `h1` berubah; satu kali retry). Bila tetap di halaman awal → `BLOCKED` (`nav_not_landed`) dan langkah berikutnya tidak dijalankan — kecuali elemen yang dirujuk langkah berikutnya sudah terlihat (sudah di halaman tujuan). Field spesifik (placeholder yang disebut di TC) tidak pernah diganti kotak cari lain. Setelah pilih opsi filter / ketik pencarian, runner menunggu isi tabel **berubah** lalu stabil (debounce + request + progress bar), menutup dropdown sebelum cek Expected, dan mencatat bila tabel tidak berubah (`[Catatan runner: …]`) supaya FAILED karena filter belum ter-apply tidak langsung dilaporkan sebagai defect. Opsi yang tidak ada → `MISSING OPTION` + daftar opsi yang tersedia (konfirmasi TC vs UI ke PRD/PO); opsi yang dipilih lewat kecocokan sebagian dicatat di notes.
 
