@@ -6,6 +6,7 @@ Dipakai semua skrip Python agar struktur folder cukup diubah di satu file (qa-pa
   feature_from_path(file)   <fitur> bila file ada di projects/<slug>/features/<fitur>/...
   support_dirs(feature_dir) test-data/files fitur -> fixtures generik
   load_registry / save_registry   registry selector terpecah per halaman (_index.json + pages/<page>.json)
+  load_sets(alias, feature_dir)   data uji: projects/<slug>/data/sets.yaml + overlay features/<fitur>/test-data/sets.yaml
 """
 import json, os, re, datetime
 
@@ -185,3 +186,60 @@ def save_registry(sel_dir, reg, stamp=True):
     legacy = os.path.join(sel_dir, 'registry.json')
     if os.path.isfile(legacy):
         os.remove(legacy)
+
+
+# ---------------- data uji: sets.yaml project + overlay fitur ----------------
+def mini_yaml(text):
+    """Parser YAML minimal (mapping bertingkat + skalar) bila PyYAML tidak terpasang."""
+    root = {}; stack = [(-1, root)]
+    for raw in text.splitlines():
+        line = raw.split(' #')[0].rstrip() if not raw.lstrip().startswith('#') else ''
+        if not line.strip() or ':' not in line:
+            continue
+        ind = len(line) - len(line.lstrip())
+        key, _, val = line.strip().partition(':')
+        while stack and stack[-1][0] >= ind:
+            stack.pop()
+        parent = stack[-1][1]
+        val = val.strip()
+        if val == '':
+            parent[key] = {}; stack.append((ind, parent[key]))
+        elif val != '{}':
+            parent[key] = val.strip('"').strip("'")
+    return root
+
+
+def _read_yaml(f):
+    text = open(f, encoding='utf-8').read()
+    try:
+        import yaml
+        return yaml.safe_load(text) or {}
+    except ImportError:
+        return mini_yaml(text)
+
+
+def _merge(a, b):
+    out = dict(a)
+    for k, v in (b or {}).items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def data_files(alias=None, feature_dir=None):
+    """Urutan file data uji: project dulu, lalu overlay fitur (nilai fitur menang)."""
+    out = [project_path('data_sets', alias)]
+    if feature_dir:
+        out.append(os.path.join(feature_dir, PATHS['feature']['data_sets']))
+    return [f for f in out if f]
+
+
+def load_sets(alias=None, feature_dir=None, env='staging'):
+    """(sets, files): blok <env> dari sets.yaml project digabung overlay test-data/sets.yaml fitur."""
+    sets, used = {}, []
+    for f in data_files(alias, feature_dir):
+        if not os.path.isfile(f):
+            continue
+        block = (_read_yaml(f) or {}).get(env) or {}
+        if isinstance(block, dict):
+            sets = _merge(sets, block); used.append(f)
+    return sets, used

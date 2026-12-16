@@ -250,7 +250,7 @@ async function passPreLogin() {
       steps.push(`Tracking consent -> "${effLabel(btn, nodes).label}" (${btn['resource-id']}, via ${tier})`);
       await settle(10000); await snap('after_consent'); continue;
     }
-    const skip = nodes.find(n => n.clickable === 'true' && /^(lewati|skip|nanti( saja)?|tutup|close|mengerti)$/i.test(effLabel(n, nodes).label));
+    const skip = nodes.find(n => n.clickable === 'true' && /^(lewati|skip|nanti( saja| dulu)?|mungkin nanti|lain kali|not now|maybe later|tutup|close|mengerti)$/i.test(effLabel(n, nodes).label));
     if (skip) {
       const tier = await clickNode(skip); steps.push(`Onboarding -> "${effLabel(skip, nodes).label}" (via ${tier})`);
       await settle(8000); await snap('after_onboarding'); continue;

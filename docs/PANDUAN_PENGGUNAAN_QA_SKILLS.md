@@ -658,7 +658,7 @@ python3 agents/skills/mobile-qa-execution/scripts/update_ui_knowledge.py --rebui
 - **Test Steps**:
   1. Buka menu ☰ > Pengaturan.
   2. Pada field Nama lengkap, masukkan QA Test.
-  3. Klik tombol Simpan. [MUTATION]
+  3. Klik tombol Simpan. [MUTATION:update]
 - **Expected Results**:
   1. [UI] Judul halaman "Pengaturan" tampil.
   2. [Network] Request update profil berstatus 200.
@@ -667,7 +667,7 @@ python3 agents/skills/mobile-qa-execution/scripts/update_ui_knowledge.py --rebui
 
 Aturan penting:
 - **`Role`** wajib diisi agar AI tidak perlu bertanya.
-- Tandai langkah ubah data dengan **`[MUTATION]`**.
+- Tandai langkah ubah data dengan **`[MUTATION:<jenis>]`** (`create`, `update`, `delete`, `state_change`, `external`, `financial`, `session_end`); penanda lama `[MUTATION]` polos tetap dikenali.
 - **`[UI]`** divalidasi di HP. **`[Network]` dan `[DB]`** tidak divalidasi oleh skill ini → TC menjadi `PARTIAL TEST WITH REASON` (validasi DB bisa dilanjutkan dengan `database-qa-validation`).
 - Langkah yang terjadi **di luar app** (dikirim sistem/API, dilakukan pelanggan di kanal eksternal) tidak dieksekusi AI → tuliskan sebagai **Precondition** dan siapkan manual.
 - **Jangan** menulis URL/route seperti web. Navigasi ditulis lewat menu ("Buka menu ☰ > Riwayat Order"). `Deeplink:` hanya boleh diisi jika route sudah dikonfirmasi dev.
@@ -679,7 +679,7 @@ cd ~/Documents/PRD-ANALYZER/prdanalyzer
 python3 agents/skills/mobile-qa-execution/scripts/parse_mobile_testcase.py \
   `projects/<slug>/features/<fitur>/`<file>.md --platform android
 ```
-Pastikan `"contract_status": "PASSED"`. Perhatikan bagian `lint`: TC tanpa role, langkah yang dicurigai mutasi tanpa `[MUTATION]`, dan TC yang butuh data manual.
+Pastikan `"contract_status": "PASSED"`. Perhatikan bagian `lint`: TC tanpa role, langkah yang dicurigai mutasi tanpa `[MUTATION:<jenis>]`, dan TC yang butuh data manual.
 
 ---
 #### TAHAP 7 — Jalankan Pengujian
@@ -711,12 +711,18 @@ di device <SERIAL_HP>.
 
 Durasi kira-kira 1 menit per TC + 5 menit charter. Jangan menyentuh HP. Jika AI mengatakan tool MCP tidak tersedia di sesinya, lanjut ke Opsi B.
 
+> **Model dua fase (2026-12-01):** untuk web dan mobile, run dijalankan oleh runner batch (tanpa AI per langkah) setelah gerbang
+> `python3 scripts/qa_plan.py ready <plan>` menyatakan SIAP BATCH. Eksplorasi interaktif lewat MCP hanya untuk target yang disebut
+> gerbang atau triase (`<run>/triage.md`). Web: `node mcp/browser-qa/runner/run_plan.mjs <plan>`; mobile: `node mcp/mobile-qa/runner/run_plan.mjs <plan>`;
+> run ulang sebagian: tambahkan `--only <TC-ID,...>`.
+
 **Opsi B — Plan Runner (fallback 1 perintah)**
 
 Dipakai bila AI tidak bisa memanggil tool MCP secara langsung (mis. sesi AI berjalan di cloud). AI tetap menanyakan semua gate, lalu membuat file rencana `projects/<slug>/features/<fitur>/plans/<fitur>.plan.json`. Anda cukup menjalankan:
 ```bash
-cd ~/Documents/PRD-ANALYZER/prdanalyzer/mcp/mobile-qa
-node runner/run_plan.mjs ../projects/<slug>/features/<fitur>/plans/<fitur>.plan.json
+cd ~/Documents/PRD-ANALYZER/prdanalyzer
+python3 scripts/qa_plan.py ready projects/<slug>/features/<fitur>/plans/<fitur>.plan.json   # gerbang plan siap batch
+node mcp/mobile-qa/runner/run_plan.mjs projects/<slug>/features/<fitur>/plans/<fitur>.plan.json
 ```
 Di awal output harus muncul `READY ...`, `NOTES ... heads-up OFF, DND ON`, dan `HOME OK`. Jika runner berhenti dengan pesan "Pre-flight home gagal" atau "UI tree app kosong", buka kunci HP / tutup pop-up lalu ulangi.
 

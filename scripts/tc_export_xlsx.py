@@ -4,7 +4,10 @@ Ekspor 02-testcases.md -> 02-testcases.xlsx (D6): 15 kolom lama TIDAK diubah + 6
 
   python3 scripts/tc_export_xlsx.py projects/<slug>/features/<fitur>/02-testcases.md [--out file.xlsx] [--project <kode>]
   python3 scripts/tc_export_xlsx.py projects/<slug>/features/<fitur>/02-testcases.md --verify   # cek Excel vs Markdown 1-ke-1
+  ... [--results <tc_status.json>]   # isi kolom 22 "Status" (hasil uji terbaru per TC; dibuat scripts/qa_tc_status.py)
 Kolom 16-21 (platforms, layers, role, covers, blocked_by, test_data) boleh dihapus untuk tools yang hanya menerima 15 kolom.
+Kolom 22 "Status" = HASIL UJI (PASSED/FAILED/BLOCKED/...), berbeda dari kolom 9 "status" = status desain TC (Draft/Ready).
+Tanpa --results, kolom "Status" diambil dari <folder fitur>/reports/tc_status.json bila ada; selain itu "Belum dijalankan".
 """
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'lib'))
@@ -14,12 +17,14 @@ LEGACY = [('project_id', 12), ('suite_id', 12), ('unique_id', 22), ('title', 45)
           ('priority', 15), ('type', 15), ('status', 12), ('tags', 15), ('steps', 10), ('step_desc', 50), ('expected_desc', 50),
           ('is_automated', 14), ('user_story', 45)]
 EXTRA = [('platforms', 16), ('layers', 14), ('role', 16), ('covers', 22), ('blocked_by', 16), ('test_data', 30)]
+RESULT = [('Status', 26)]   # hasil uji terbaru (qa_tc_status.py); bukan status desain
 WRAP = {'title', 'decription', 'precondition', 'step_desc', 'expected_desc', 'user_story', 'covers', 'test_data'}
 
 def numbered(items):
     return '\n'.join(f'{i}. {s}' for i, s in enumerate(items, 1))
 
-def rows(tcs, project):
+def rows(tcs, project, results=None):
+    results = results or {}
     out = []
     for t in tcs:
         parts = t['id'].split('-')
@@ -32,6 +37,7 @@ def rows(tcs, project):
             'user_story': t.get('user_story') or t.get('covers', ''),
             'platforms': t.get('platforms', ''), 'layers': t.get('layers', ''), 'role': t.get('role', ''),
             'covers': t.get('covers', ''), 'blocked_by': t.get('blocked_by', ''), 'test_data': t.get('test_data', ''),
+            'Status': results.get(t['id'], 'Belum dijalankan'),
         })
     return out
 
@@ -40,7 +46,7 @@ def write(path, data):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     wb = Workbook(); ws = wb.active; ws.title = 'Test Cases'
-    cols = LEGACY + EXTRA; thin = Side(style='thin', color='D3D3D3')
+    cols = LEGACY + EXTRA + RESULT; thin = Side(style='thin', color='D3D3D3')
     for c, (name, width) in enumerate(cols, 1):
         cell = ws.cell(row=1, column=c, value=name)
         cell.fill = PatternFill('solid', start_color='1F4E78', end_color='1F4E78')
@@ -78,14 +84,19 @@ def main(argv):
         print(__doc__); return 1
     md = argv[0]; out = argv[argv.index('--out') + 1] if '--out' in argv else os.path.splitext(md)[0] + '.xlsx'
     project = argv[argv.index('--project') + 1] if '--project' in argv else (os.environ.get('QA_ACTIVE_PROFILE') or 'PROJECT')
-    data = rows(parse(open(md, encoding='utf-8').read()), project)
+    rp = argv[argv.index('--results') + 1] if '--results' in argv else os.path.join(os.path.dirname(os.path.abspath(md)), 'reports', 'tc_status.json')
+    results = {}
+    if os.path.exists(rp):
+        import json
+        results = {k: v['label'] for k, v in json.load(open(rp, encoding='utf-8')).get('tc', {}).items()}
+    data = rows(parse(open(md, encoding='utf-8').read()), project, results)
     if not data:
         print('Tidak ada test case terbaca (cek heading "### <ID>: <judul>").'); return 1
     if '--verify' in argv:
         errs = verify(data, out)
         print('VERIFY OK: Excel identik dengan Markdown.' if not errs else 'VERIFY GAGAL:\n  ' + '\n  '.join(errs)); return 1 if errs else 0
     write(out, data)
-    print(f'{len(data)} TC diekspor ke {out} (15 kolom lama + 6 kolom baru).'); return 0
+    print(f'{len(data)} TC diekspor ke {out} (15 kolom lama + 6 kolom baru + kolom Status hasil uji' + (f', {sum(1 for d in data if d["Status"] != "Belum dijalankan")} TC berhasil diisi' if results else '') + ').'); return 0
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))

@@ -1,7 +1,10 @@
 {
   "_doc": "Satu-satunya peta lokasi folder. Dibaca scripts/lib/qa-env.cjs (Node) dan scripts/lib/qa_paths.py (Python). Ubah struktur folder di sini saja.",
   "projects": "projects",
-  "project_files": ["project.yaml", "profile.yaml"],
+  "project_files": [
+    "project.yaml",
+    "profile.yaml"
+  ],
   "project_registry": "projects/_registry.yaml",
   "project_template": "projects/_template",
   "feature_template": "projects/_template/features/_feature",
@@ -18,6 +21,7 @@
     "learnings": "learnings.md"
   },
   "feature": {
+    "data_sets": "test-data/sets.yaml",
     "test_files": "test-data/files",
     "runs": "runs",
     "reports": "reports",

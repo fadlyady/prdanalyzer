@@ -5,10 +5,12 @@ Alur kerja: analisa -> dokumen analisa -> generate test case + PASTIKAN DATA LEN
 
   python3 scripts/qa_readiness.py tc  <02-testcases.md> [--mark-blocked]
       Tahap generate test case. Mengumpulkan semua data yang dipakai TC: {{data.<set>.<field>}} (projects/<slug>/data/sets.yaml),
-      {{secret:KEY}} (.secrets/<ALIAS>.env — hanya NAMA key yang dicek, nilai tidak pernah dibaca ke output), {{role:x}} (USER_/PASS_),
+      {{secret:KEY}} (.secrets/<ALIAS>.env — key harus ada DAN terisi nilai non-placeholder; nilai tidak pernah ditulis ke output), {{role:x}} (USER_/PASS_),
       dan file uji (nama file ber-ekstensi di test-data/files fitur atau runner-skill/testcase-support/fixtures). Output: 01-data-requirements.md di folder fitur.
       Data "Kurang" harus dilengkapi user dulu; data yang sengaja di-skip -> TC terkait diberi label BLOCKED (--mark-blocked
-      menulis "Blocked by: data ..." ke TC berstatus Ready).
+      menulis "Blocked by: data ..." ke TC berstatus Ready; hanya di dalam blok TC itu sendiri: "—" diganti, isi lain (mis. Q-xx)
+      ditambah "; data ...", klausa "data ..." lama diperbarui — aman dijalankan ulang).
+      Placeholder template (example.com, your-...-here, <...>, changeme, xxxx) dihitung "Kurang", bukan "Tersedia".
   python3 scripts/qa_readiness.py run <plan.json>
       Sebelum eksekusi. Cek env & pendukung: key .secrets (URL target, kredensial role, reviewer, saluran persetujuan, batas mode,
       penerima bila ada kirim/broadcast, key yang dirujuk plan), file upload, rujukan tanggal, dependensi lokal (PyYAML, node,
@@ -43,6 +45,25 @@ def parse_env(path):
     return env
 
 
+PLACEHOLDER_RX = re.compile(r'^<[^>]*>$|example\.(?:com|org|net)\b|^example$|\byour[-_][\w-]*[-_]here\b|changeme|^(?:todo|tbd|placeholder|isi|-)$|x{4,}', re.I)
+
+
+def filled(v):
+    """Nilai .secrets dianggap ada bila tidak kosong dan bukan placeholder template. Nilai tidak pernah dicetak."""
+    v = (v or '').strip()
+    return bool(v) and not PLACEHOLDER_RX.search(v)
+
+
+def role_ok(env, role):
+    """Ada pasangan USER_<ROLE>_<n> & PASS_<ROLE>_<n> dengan n sama yang keduanya terisi."""
+    r = role.upper(); pre = f'USER_{r}_'
+    return any(filled(v) and filled(env.get(f'PASS_{r}_' + k[len(pre):])) for k, v in env.items() if k.startswith(pre))
+
+
+def secret_note(env, k, alias):
+    return f'key {k} belum ada di .secrets/{alias}.env' if k not in env else f'key {k} kosong / masih placeholder di .secrets/{alias}.env'
+
+
 def profile():
     base = parse_env(os.path.join(ROOT, '.env'))
     alias = (os.environ.get('QA_ACTIVE_PROFILE') or base.get('QA_ACTIVE_PROFILE') or '').strip()
@@ -51,15 +72,9 @@ def profile():
 
 
 def load_sets(alias):
-    p = qa_paths.project_path('data_sets', alias)
-    if not os.path.isfile(p): return {}, p
-    try:
-        import yaml
-        return (yaml.safe_load(open(p, encoding='utf-8')) or {}).get('staging', {}) or {}, p
-    except ImportError:
-        sys.path.insert(0, HERE)
-        from qa_selectors import _mini_yaml  # noqa: E402
-        return _mini_yaml(open(p, encoding='utf-8').read()).get('staging', {}) or {}, p
+    """Data uji project + overlay fitur aktif (features/<fitur>/test-data/sets.yaml; nilai fitur menang)."""
+    sets, files = qa_paths.load_sets(alias, FEATURE_DIR)
+    return sets, ' + '.join(os.path.relpath(f, ROOT) for f in files) or os.path.relpath(qa_paths.project_path('data_sets', alias), ROOT)
 
 
 def data_status(sets, dotted):
@@ -91,6 +106,30 @@ def md_table(rows, head):
     return '\n'.join(out)
 
 
+HEAD_RX = re.compile(r'^#{2,4}\s', re.M)
+EMPTY_BLOCK = {'—', '-', '–', 'none', 'tidak ada', ''}
+
+
+def mark_blocked(text, tcid, clause):
+    """Tulis klausa blokir data HANYA di blok TC <tcid> (heading sampai heading berikutnya).
+    '—' -> diganti; klausa 'data ...' lama -> diperbarui; isi lain (Q-xx, assumption) -> ditambah '; <klausa>'.
+    Return (text, 1 bila berubah / 0). Blok tanpa field Blocked by tidak disentuh."""
+    h = re.search(r'^#{2,4}\s*' + re.escape(tcid) + r'\b[^\n]*$', text, re.M)
+    if not h: return text, 0
+    nxt = HEAD_RX.search(text, h.end()); end = nxt.start() if nxt else len(text)
+    blk = text[h.start():end]
+    f = re.search(r'(-\s*\*\*Blocked by\*\*:[ \t]*)([^\n]*)', blk)
+    if not f: return text, 0
+    cur = f.group(2).strip()
+    if cur.lower() in EMPTY_BLOCK: new = clause
+    else:
+        parts = [x.strip() for x in cur.split(';') if x.strip() and not x.strip().lower().startswith('data ')]
+        new = '; '.join(parts + [clause])
+    if new == cur: return text, 0
+    blk = blk[:f.start(2)] + new + blk[f.end(2):]
+    return text[:h.start()] + blk + text[end:], 1
+
+
 def cmd_tc(args):
     global FEATURE_DIR
     src = os.path.abspath(args[0]); alias, env, sec_file = profile(); FEATURE_DIR = qa_paths.feature_dir_of(src)
@@ -106,10 +145,11 @@ def cmd_tc(args):
         for d in sorted(set(DATA_RX.findall(txt))):
             st, note = data_status(sets, d); add(f'data.{d}', 'data (sets.yaml)', st, note, tc['id'])
         for k in sorted(set(SECREF_RX.findall(txt))):
-            add(f'secret:{k}', 'data uji (.secrets)', 'Tersedia' if env.get(k) else 'Kurang', '' if env.get(k) else f'key {k} belum ada di .secrets/{alias}.env', tc['id'])
+            ok = filled(env.get(k))
+            add(f'secret:{k}', 'data uji (.secrets)', 'Tersedia' if ok else 'Kurang', '' if ok else secret_note(env, k, alias), tc['id'])
         for r in roles_of(tc.get('role')) or [x.strip().lower() for x in ROLE_RX.findall(txt)]:
-            ok = any(k.startswith(f'USER_{r.upper()}_') for k in env) and any(k.startswith(f'PASS_{r.upper()}_') for k in env)
-            add(f'role:{r}', 'akun (.secrets)', 'Tersedia' if ok else 'Kurang', '' if ok else f'USER_{r.upper()}_n / PASS_{r.upper()}_n belum ada', tc['id'])
+            ok = role_ok(env, r)
+            add(f'role:{r}', 'akun (.secrets)', 'Tersedia' if ok else 'Kurang', '' if ok else f'USER_{r.upper()}_n / PASS_{r.upper()}_n belum ada atau masih placeholder', tc['id'])
         for fn in sorted(set(FILE_RX.findall(txt))):
             if fn.lower().endswith(('.md', '.json')) and '/' in fn: continue
             d = find_file(fn); add(f'file:{fn}', 'file uji', 'Tersedia' if d else 'Kurang', d or 'tidak ada di test-data/files fitur / fixtures', tc['id'])
@@ -123,6 +163,7 @@ def cmd_tc(args):
     cnt = {s: sum(1 for v in items.values() if v['status'] == s) for s in order}
     md = [f'# Kebutuhan data — {os.path.basename(feat_dir)}', '',
           f'> Dibuat `scripts/qa_readiness.py tc` {datetime.now():%Y-%m-%d %H:%M} dari `{os.path.relpath(src, ROOT)}` (profil {alias}). Nilai .secrets tidak dibaca ke file ini; hanya nama key.', '',
+          f'Sumber data uji: `{sets_p}` (overlay fitur menimpa project).', '',
           f'Ringkasan: **{len(items)} item** — Tersedia {cnt["Tersedia"]}, Kurang {cnt["Kurang"]}, Di-skip {cnt["Di-skip"]}. TC Ready terdampak: {len(impacted)}.', '',
           'Data "Kurang" dilengkapi dulu sebelum eksekusi. Data yang sengaja di-skip membuat TC terkait berlabel BLOCKED (`--mark-blocked`).', '',
           md_table(rows, ['Item', 'Jenis', 'Status', 'Dipakai TC', 'Catatan'])]
@@ -134,8 +175,7 @@ def cmd_tc(args):
         text = open(src, encoding='utf-8').read(); stamp = date.today().isoformat()
         for t in impacted:
             keys = ', '.join(k for k, v in bad.items() if t in v['tcs'])
-            rx = re.compile(r'(#{2,4}\s*' + re.escape(t) + r'\b[\s\S]*?-\s*\*\*Blocked by\*\*:\s*)(—|-|–|none|tidak ada)\s*$', re.M)
-            text, n = rx.subn(lambda m: f'{m.group(1)}data {keys} (readiness {stamp})', text, count=1)
+            text, n = mark_blocked(text, t, f'data {keys} (readiness {stamp})')
             marked += n
         open(src, 'w', encoding='utf-8').write(text)
     print(f'{len(items)} item data: Tersedia {cnt["Tersedia"]}, Kurang {cnt["Kurang"]}, Di-skip {cnt["Di-skip"]} | TC Ready terdampak {len(impacted)}'
@@ -161,9 +201,9 @@ def cmd_run(args):
     chk('Profil aktif (QA_ACTIVE_PROFILE)', bool(alias), alias or 'set di .env')
     chk(f'.secrets/{alias}.env', bool(sec_file and os.path.isfile(sec_file)))
     url_var = plan.get('url_var') or 'E2E_BASE_URL_STAGING'
-    chk(f'URL target ({url_var})', bool(env.get(url_var)))
+    chk(f'URL target ({url_var})', filled(env.get(url_var)), '' if filled(env.get(url_var)) else 'belum ada / masih placeholder')
     role = str(plan.get('role') or '').upper()
-    chk(f'Kredensial role {plan.get("role")}', any(k.startswith(f'USER_{role}_') for k in env) and any(k.startswith(f'PASS_{role}_') for k in env), 'USER_/PASS_ per role')
+    chk(f'Kredensial role {plan.get("role")}', role_ok(env, role), 'USER_/PASS_ per role (terisi, bukan placeholder)')
     chk('Nama reviewer (QA_REVIEWER_NAME)', bool(env.get('QA_REVIEWER_NAME')), 'nama di persetujuan & review', 'Peringatan')
     chk('Saluran persetujuan (QA_APPROVAL_CHANNEL)', (env.get('QA_APPROVAL_CHANNEL') or 'dialog') != 'none', 'dialog di komputer user')
     mx = env.get('QA_MUTATION_MAX') or 'full_external'; mode = plan.get('mode') or 'safe'
@@ -171,12 +211,12 @@ def cmd_run(args):
     steps = [(c, s) for grp in ('setup', 'testcases', 'teardown') for c in plan.get(grp) or [] if isinstance(c, dict) for s in c.get('steps') or [] if isinstance(s, dict)]
     cats = [(s.get('mutation') or {}).get('category') for _, s in steps]
     if 'external' in cats:
-        chk('Penerima data uji (.secrets)', bool(env.get('QA_TEST_RECIPIENT_ALLOWLIST') or env.get('QA_TEST_RECIPIENTS')), 'QA_TEST_RECIPIENT_ALLOWLIST / QA_TEST_RECIPIENTS')
+        chk('Penerima data uji (.secrets)', filled(env.get('QA_TEST_RECIPIENT_ALLOWLIST')) or filled(env.get('QA_TEST_RECIPIENTS')), 'QA_TEST_RECIPIENT_ALLOWLIST / QA_TEST_RECIPIENTS')
     if 'financial' in cats:
         rows.append(['Aksi finansial di plan', 'Perlu keputusan user', 'dicentang terpisah di dialog persetujuan'])
     blob = json.dumps(plan, ensure_ascii=False)
     for k in sorted(set(SECREF_RX.findall(blob))):
-        chk(f'Key dirujuk plan: {k}', bool(env.get(k)), 'nilai tidak dibaca')
+        chk(f'Key dirujuk plan: {k}', filled(env.get(k)), 'nilai tidak dicetak; harus terisi non-placeholder')
     for _, s in steps:
         if s.get('action') == 'upload' and isinstance(s.get('value'), str):
             d = find_file(s['value']); chk(f'File upload {s["value"]}', bool(d), d or 'tidak ada di test-data/files fitur / fixtures')
@@ -206,9 +246,9 @@ def cmd_run(args):
     probe = []
     try:
         import qa_selectors as qs
-        reg_p = qs.reg_path(alias, 'web' if (plan.get('platform') or 'web') == 'web' else 'mobile')
-        if reg_p.exists():
-            reg = json.loads(reg_p.read_text()); sets = qs.load_sets(alias)
+        reg_p, reg = qs.load_reg(alias, 'web' if (plan.get('platform') or 'web') == 'web' else 'android')
+        if reg.get('pages'):
+            sets = qa_paths.load_sets(alias, FEATURE_DIR)[0]
             for c in plan.get('setup', []) + plan.get('testcases', []) + plan.get('teardown', []):
                 cur = None
                 for s in c.get('steps') or []:

@@ -73,3 +73,11 @@ Kirim folder hasil ini (atau minta Claude membacanya) untuk menentukan locator p
 
 - Password tidak pernah dicetak ke terminal, laporan, maupun XML.
 - Build Guard: hanya package di allowlist yang berakhiran `.stag` yang boleh dijalankan; jika app keluar ke app lain (browser, WhatsApp), probe mencatat dan kembali ke app staging.
+
+## Grounding terarah (read-only)
+
+- `node snap.mjs` — tangkap layar yang sedang terbuka (manual, tanpa aksi).
+- `node focus.mjs [--tabs Beranda,Profil] [--depth 2] [--others] [--max-min 30]` — telusuri tab tertentu otomatis
+  (default Beranda + Profil, 2 tingkat). Tidak mengetik/submit; label mutasi & link eksternal dilewati; item sensitif
+  (verifikasi, ubah nomor/email/PIN, OTP, 2FA) dicatat "manual" tanpa dibuka; halaman form = daun.
+  Hasil: `projects/<slug>/knowledge/mobile/probe-results/focus_<ts>/index.md` + `navmap.json`.

@@ -41,6 +41,25 @@ SOP **Senior QA Engineer** untuk mengeksekusi test case pada **aplikasi mobile s
 
 ---
 
+## 0. Model Dua Fase — Eksplorasi vs Eksekusi (WAJIB, keputusan user 2026-12-01)
+
+Acuan: `claude/explore-vs-batch-execution-design-20261201.md`. Tujuannya agar run cepat: AI tidak menjalankan langkah satu per satu saat testing.
+
+| Fase | Siapa | Alat | Kapan |
+| --- | --- | --- | --- |
+| **Fase 1 — Eksplorasi** (grounding UI, cari/konfirmasi selector, debug) | AI, interaktif, read-only/safe | MCP `mobile-qa-guard` (`qa_inspect_screen`, `mcp/mobile-probe`) | **Hanya** bila gerbang menyebut target BARU / belum terbukti / stale, atau user menyatakan ada build/deploy UI baru, atau triase run sebelumnya meminta |
+| **Gerbang "plan siap batch"** | Skrip (hanya baca file, detik) | `python3 scripts/qa_plan.py ready <plan>` | Setiap sebelum run |
+| **Fase 2 — Eksekusi** | Runner batch, **tanpa AI** | `node mcp/mobile-qa/runner/run_plan.mjs <plan> [--only ID,ID]` | Setelah gerbang SIAP BATCH |
+| **Triase** | AI membaca hasil | `<run>/triage.md` | Setelah run selesai |
+
+Aturan:
+1. **Jangan memulai eksplorasi bila gerbang SIAP BATCH.** Langsung jalankan runner. Plan yang TC-nya tidak berubah dipakai ulang (cukup persetujuan ulang bila kedaluwarsa).
+2. Gerbang lolos bila: `validate` VALID, semua target langkah ada di registry `projects/<slug>/knowledge/mobile/selectors/` dengan status `verified`/`probed`, `qa_readiness.py run` SIAP, plan disetujui. Bila tidak lolos, gerbang mencetak **daftar target saja** — fase 1 hanya untuk daftar itu (bukan menelusuri ulang skenario), lalu `update_ui_knowledge.py` + `qa_selectors.py sync-mobile`, lalu ulangi gerbang.
+3. Runner **tidak pernah berimprovisasi**: langkah gagal → TC dihentikan + kategori, TC berikutnya lanjut. Kategori: `product` (assertion gagal → FAILED), `selector` (target tidak ditemukan/ambigu → BLOCKED), `ui-change-or-defect` (target yang dulu verified hilang → BLOCKED, triase dulu: UI berubah atau fitur rusak — jangan langsung dianggap salah selector), `data`/`environment` (BLOCKED, perbaiki lewat readiness), `guard` (PLAN_VIOLATION → BLOCKED, perbaiki plan).
+4. Run berhenti total hanya bila login/akun gagal, env tidak bisa diakses, persetujuan ditolak/dihentikan, atau sesi putus. Pemutus beruntun (default 3, `--breaker N`): target yang gagal N TC berturut-turut → TC lain yang memakai target itu BLOCKED tanpa dijalankan.
+5. Setelah run: baca `triage.md` → fase 1 hanya untuk target di daftar eksplorasi → `update_ui_knowledge.py` + `qa_selectors.py sync-mobile` → `node mcp/mobile-qa/runner/run_plan.mjs <plan> --only <TC terdampak>`. Hasil TC lain tidak diulang dan tidak ditimpa.
+6. Selector & registry milik project: target yang terbukti di satu fitur dipakai fitur lain. Runner memperbarui registry otomatis setelah run (`update_ui_knowledge.py` + `qa_selectors.py sync-mobile`).
+
 ## 1. Lokasi Berkas & Arsitektur
 
 | Komponen | Lokasi |
@@ -86,7 +105,8 @@ python3 scripts/qa_plan.py init projects/<slug>/features/<fitur>/02-testcases.md
 # agent mengisi do/assert/target dari ui-knowledge + qa_inspect_screen (tiap langkah: tcStep / tcExpected)
 python3 scripts/qa_plan.py validate projects/<slug>/features/<fitur>/plans/<fitur>.android.<role>.plan.json
 node scripts/qa_plan_approve.mjs projects/<slug>/features/<fitur>/plans/<fitur>.android.<role>.plan.json          # dialog persetujuan (izin mutasi di awal)
-cd mcp/mobile-qa && node runner/run_plan.mjs ../projects/<slug>/features/<fitur>/plans/<fitur>.android.<role>.plan.json
+python3 scripts/qa_plan.py ready projects/<slug>/features/<fitur>/plans/<fitur>.android.<role>.plan.json           # gerbang plan siap batch (bagian 0)
+node mcp/mobile-qa/runner/run_plan.mjs projects/<slug>/features/<fitur>/plans/<fitur>.android.<role>.plan.json [--only ID,ID]
 python3 scripts/qa_feature_summary.py <fitur>     # setelah run semua role
 ```
 Runner menolak plan yang belum disetujui/berubah setelah disetujui, memanggil `qa_load_plan`, membersihkan data app di awal run, login role plan sekali, lalu menjalankan TC sesuai plan. TC di `plan.blocked` → BLOCKED, `plan.not_in_scope` (role lain) → NOT IN SCOPE. Plan format lama: `python3 scripts/qa_plan.py migrate <plan-lama.json> --testcases <02-testcases.md> --role <role>` lalu lengkapi `tcStep`. Langkah plan memakai `mutation: {category, allowUntagged?, data?}` (bukan `isMutation`/`mutationType`).
@@ -119,7 +139,7 @@ Field plan tambahan: `targets` (coba beberapa target berurutan — wajib untuk U
 │  - Expected dipecah per layer: [UI] dieksekusi; [Network]/[DB] -> PARTIAL.│
 │  - Filter platform: TC khusus iOS -> SKIP WITH REASON (fase 1 Android).   │
 │  - Lint ditampilkan ke user: TC tanpa role, langkah dicurigai mutasi tanpa│
-│    penanda [MUTATION], TC dengan precondition data, TC dengan deeplink.   │
+│    penanda [MUTATION:<jenis>] (atau [MUTATION]), precondition data, deeplink│
 │  - Data pendukung (upload) dipetakan dari runner-skill/testcase-support/fixtures│
 ├──────────────────────────────────────────────────────────────────────────┤
 │ GATE 2  DEVICE & BUILD GATE (pengganti Target URL/Tab Gate)               │

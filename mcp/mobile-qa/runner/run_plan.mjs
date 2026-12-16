@@ -24,6 +24,11 @@
  *  (QA_DATA_TAG_PREFIX-yymmddHHMM) kecuali --tag diberikan. Step boleh memberi mutationType (create|update|delete|state_change|external|financial|session_end|navigation).
  *  target {relativeTo:{id|label}, side:"right"|"left"|"above"|"below", offset?} -> koordinat ber-anchor (boleh untuk mutasi di mode full, evidence sebelum/sesudah otomatis).
  *  plan.teardown[] -> kasus pembersihan data ber-TAG, dijalankan di akhir (juga saat run error) bila mode bukan safe; tidak dihitung di ringkasan.
+ *  FASE 2 (batch, keputusan user 2026-12-01): runner tidak mengeksplorasi. Gerbang sebelum run: python3 scripts/qa_plan.py ready <plan>.
+ *  CLI tambahan: --only ID,ID (run ulang sebagian; TC lain tidak dicatat) --breaker N (default 3).
+ *  Kegagalan diberi kategori triase (scripts/lib/triage.cjs): assertion gagal = product (FAILED); target tidak ditemukan = selector /
+ *  ui-change-or-defect (BLOCKED); PLAN_VIOLATION = guard; data/env. Pemutus beruntun: target yang gagal N TC berturut-turut ->
+ *  TC lain yang memakai target itu BLOCKED tanpa dijalankan. Hasil triase: <run>/triage.json + triage.md (+ perintah --only).
  *
  * KESEPAKATAN (qa-plan/v1, platform android — scripts/qa_plan.py init|validate, disetujui user: node scripts/qa_plan_approve.mjs):
  *  - Runner hanya menjalankan plan yang DISETUJUI (MCP qa_load_plan memverifikasi sha+HMAC). Plan format lama: qa_plan.py migrate.
@@ -58,6 +63,13 @@ const call = async (name, args = {}) => { const r = await client.callTool({ name
 const cliArg = (n) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : undefined; };
 const vars = { TAG: cliArg('tag') || new Date().toTimeString().slice(0, 5).replace(':', '') }; const sub = v => typeof v === 'string' ? v.replace(/\$\{([\w:.-]+)\}/g, (_, k) => vars[k] ?? '') : v;
 const LOC = QA.resolveRunLocation(ROOT, plan.feature, QA.unassignedRunsDir(ROOT, 'android'), PLAN_ABS);
+// FASE 2: triase kegagalan, pemutus beruntun per target, run ulang sebagian
+const TRIAGE = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'triage.cjs'));
+const REG = TRIAGE.loadRegistry(ROOT, 'android');
+const ONLY = cliArg('only') ? new Set(cliArg('only').split(',').map(x => x.trim()).filter(Boolean)) : null;
+const BREAK_N = Number(cliArg('breaker') ?? process.env.QA_RUNNER_BREAKER ?? 3);
+const tkey = t => (t && typeof t === 'object' && !t.position && !t.near ? JSON.stringify(Object.fromEntries(Object.entries(t).filter(([k]) => !k.startsWith('_')).sort())) : null);
+const streak = new Map(); const brokenTargets = new Map();
 const log = (...a) => console.log(...a);
 
 const box = b => { const m = /\[(\d+),(\d+)\]\[(\d+),(\d+)\]/.exec(b || ''); return m ? { x1: +m[1], y1: +m[2], x2: +m[3], y2: +m[4] } : null; };
@@ -183,8 +195,15 @@ async function runCase(tc, kind) {
     if (!hit) { res.status = 'BLOCKED'; res.failure_category = 'data'; res.notes.push(`Tidak dijalankan: bergantung pada ${dep} yang belum PASSED di run mana pun (jalankan run role-nya dulu).`); log(`\n### ${tc.id} — BLOCKED: ${dep} belum PASSED`); return res; }
     vars[`TAG:${dep}`] = hit.run_tag || ''; res.notes.push(`Data dari ${dep} (run ${hit.run_id}, TAG ${hit.run_tag || '-'})`);
   }
+  if (kind === 'tc') {
+    const keys = (tc.steps || []).flatMap(x => [tkey(x.target), ...(x.targets || []).map(tkey)]).filter(Boolean);
+    const hit = keys.find(k => brokenTargets.has(k));
+    if (hit) { res.status = 'BLOCKED'; res.failure_category = 'script'; res.notes.push(`Tidak dijalankan: pemutus beruntun — target ${hit} gagal ${BREAK_N} TC berturut-turut.`);
+      res.triage = { category: 'selector', step: '-', target: JSON.parse(hit), page: hit, reason: 'pemutus beruntun', breaker: true }; log(`\n### ${tc.id} — BLOCKED (pemutus beruntun)`); return res; }
+  }
   log(`\n### ${tc.id} — ${tc.title}`);
   if (tc.record) await call('qa_screen_recording', { action: 'start', tcId: tc.id });
+  let firstFail = null;
   let failed = false, partial = [], low = false, softFail = [], guards = [], blocked = [], manual = []; const setupLow = []; let lastSetupLowIdx = -1, verifiedAfterSetup = false;
   for (const [i, s] of (tc.steps || []).entries()) {
     if (STOP_BY_USER) break;
@@ -193,7 +212,7 @@ async function runCase(tc, kind) {
       if (/session|socket|ECONN|not connected|terminated|instrumentation|device offline|closed/i.test(e.message)) { r = { ok: false, blocked: true, env: true, detail: `ERROR sesi/device: ${e.message}` }; SESSION_LOST = e.message; }
       else r = { ok: false, detail: `ERROR ${e.message}` };
     }
-    if (r.blocked) { blocked.push(r.detail); log(`  BLKD ${s.desc || ''} :: ${r.detail}`); res.steps.push({ desc: s.desc, ...r }); break; }
+    if (r.blocked) { if (!firstFail) firstFail = { s, r }; blocked.push(r.detail); log(`  BLKD ${s.desc || ''} :: ${r.detail}`); res.steps.push({ desc: s.desc, ...r }); break; }
     if (r.manual) manual.push(s.desc || r.detail);
     if (s.expectNoGuard && r.guard) { r.ok = false; r.detail += ' [EXPECTATION: aksi ini tidak boleh membuat app keluar]'; }
     const mark = r.ok ? (r.partial ? 'PART' : 'ok  ') : (s.soft ? 'SOFT' : 'FAIL');
@@ -203,7 +222,7 @@ async function runCase(tc, kind) {
     if (r.conf === 'LOW') { if (s.setup) { setupLow.push(s.desc || r.detail); lastSetupLowIdx = i; verifiedAfterSetup = false; } else low = true; }
     if (s.assert && r.ok && r.conf === 'HIGH' && lastSetupLowIdx >= 0 && i > lastSetupLowIdx) verifiedAfterSetup = true;
     if (!r.ok && s.soft) { softFail.push(s.desc || r.detail); low = true; }
-    if (!r.ok && !s.soft) { failed = true; if (!s.continueOnFail) break; }
+    if (!r.ok && !s.soft) { if (!firstFail) firstFail = { s, r }; failed = true; if (!s.continueOnFail) break; }
   }
   if (setupLow.length && !verifiedAfterSetup) low = true; // navigasi LOW tanpa bukti HIGH -> tetap LOW
   const ev = SESSION_LOST ? {} : await call('qa_capture_evidence', { tcId: tc.id, step: 'final', status: failed ? 'FAILED' : 'END' }).catch(() => ({}));
@@ -221,6 +240,27 @@ async function runCase(tc, kind) {
     const why = res.steps.filter(x => !x.ok && !x.soft).map(x => x.detail).join(' ');
     res.suggested_category = /tidak ditemukan|not found|semua target gagal|ERROR/i.test(why) ? 'script' : 'product';
     res.suggestion = res.suggested_category === 'script' ? 'Elemen/locator tidak cocok — cek screenshot & ui-knowledge sebelum dianggap defect.' : 'Assertion gagal setelah langkah dijalankan — cek screenshot/logcat.';
+  }
+  // Triase (aturan 6.2): assertion = product (FAILED); target tidak ditemukan = selector/ui-change-or-defect (BLOCKED); PLAN_VIOLATION = guard.
+  if (kind === 'tc' && firstFail) {
+    const { s: fs0, r: fr0 } = firstFail; const det = String(fr0.detail || '');
+    const tgt = fs0.target || (fs0.targets || [])[0] || null;
+    let cat;
+    if (SESSION_LOST) cat = 'environment';
+    else if (/PLAN_VIOLATION/.test(det)) cat = 'guard';
+    else if (fr0.blocked && /manual/i.test(det)) cat = 'environment';
+    else if (fr0.blocked && /jenis langkah tidak dikenal/.test(det)) cat = 'guard';
+    else if (fs0.assert || fs0.anyOf) cat = 'product';
+    else cat = TRIAGE.classify({ kind: 'action', status: 'FAILED', reason: det, target: tgt }, REG);
+    res.triage = { category: cat, step: fs0.id || '-', target: tgt, page: tkey(tgt) || '-', reason: det.slice(0, 300) };
+    res.failure_category = TRIAGE.ENUM[cat];
+    if (cat !== 'product' && res.status === 'FAILED') { res.status = 'BLOCKED'; res.notes.push(`Tidak selesai di langkah ${res.triage.step} [${cat}] — bukan kegagalan produk; triase setelah run.`); }
+    if (cat === 'ui-change-or-defect') res.notes.push('Target ini sebelumnya VERIFIED: cek dulu apakah UI berubah (eksplorasi ulang) atau fitur rusak (defect).');
+  }
+  if (kind === 'tc') {
+    const k = res.triage && tkey(res.triage.target);
+    if (k && ['selector', 'ui-change-or-defect'].includes(res.triage.category)) { const n = (streak.get(k) || 0) + 1; streak.set(k, n); if (n >= BREAK_N && BREAK_N > 0) brokenTargets.set(k, n); }
+    else if (!res.triage) for (const x of (tc.steps || []).map(y => tkey(y.target)).filter(Boolean)) streak.set(x, 0);
   }
   if (blocked.length) res.notes.push(`Tidak selesai dijalankan: ${blocked.join('; ')}`);
   if (manual.length) res.notes.push(`Langkah dilakukan MANUAL oleh QA (bukan otomatis): ${manual.join('; ')}`);
@@ -277,7 +317,7 @@ try {
       if (a < (c.retries || 0)) log(`  ↻ ${c.id} gagal — diulang (percobaan ${a + 2})`);
     }
   };
-  for (const tc of plan.testcases) { if (STOP_BY_USER || SESSION_LOST) break; if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } out.testcases.push(await runCase(tc, 'tc')); }
+  for (const tc of plan.testcases) { if (STOP_BY_USER || SESSION_LOST) break; if (ONLY && !tc.setupRef && !tc.charterSlot && !ONLY.has(tc.id)) continue; if (ONLY && tc.charterSlot) continue; if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } out.testcases.push(await runCase(tc, 'tc')); }
   if (STOP_BY_USER) throw new Error('Run dihentikan user di dialog persetujuan.');
   if (SESSION_LOST) throw new Error(`Sesi device terputus: ${SESSION_LOST}`);
 } catch (e) { out.error = e.message; log('ERROR', e.message); }
@@ -295,13 +335,13 @@ finally {
 if (out.error) {
   const done = new Set(out.testcases.map(t => t.id));
   for (const tc of plan.testcases || []) {
-    if (tc.setupRef || tc.charterSlot || done.has(tc.id)) continue;
-    out.testcases.push({ id: tc.id, title: tc.title || '-', priority: tc.priority || null, status: 'BLOCKED', failure_category: 'environment', steps: [], evidence: [], notes: [`Tidak dijalankan: run terhenti (${out.error})`] });
+    if (tc.setupRef || tc.charterSlot || done.has(tc.id) || (ONLY && !ONLY.has(tc.id))) continue;
+    out.testcases.push({ id: tc.id, title: tc.title || '-', priority: tc.priority || null, status: 'BLOCKED', failure_category: 'environment', steps: [], evidence: [], notes: [`Tidak dijalankan: run terhenti (${out.error})`], triage: { category: 'environment', step: '-', reason: out.error } });
   }
 }
 // TC belum siap (Status bukan Ready / Blocked by Q-PM) -> BLOCKED; TC role lain -> NOT IN SCOPE run ini (jalankan di run role-nya)
-for (const b of plan.blocked || []) out.testcases.push({ id: b.id, title: b.title || '-', priority: b.priority || null, status: 'BLOCKED', failure_category: 'data', steps: [], evidence: [], notes: [`Tidak dijalankan: ${b.reason}`] });
-for (const n of plan.not_in_scope || []) out.testcases.push({ id: n.id, title: n.title || '-', priority: null, status: 'NOT IN SCOPE', steps: [], evidence: [], notes: [`Run role ${plan.role}: ${n.reason}`] });
+if (!ONLY) for (const b of plan.blocked || []) out.testcases.push({ id: b.id, title: b.title || '-', priority: b.priority || null, status: 'BLOCKED', failure_category: 'data', steps: [], evidence: [], notes: [`Tidak dijalankan: ${b.reason}`] });
+if (!ONLY) for (const n of plan.not_in_scope || []) out.testcases.push({ id: n.id, title: n.title || '-', priority: null, status: 'NOT IN SCOPE', steps: [], evidence: [], notes: [`Run role ${plan.role}: ${n.reason}`] });
 const cnt = st => out.testcases.filter(t => t.status.startsWith(st)).length;
 const total = out.testcases.length, passed = cnt('PASSED'), failedN = cnt('FAILED'), partialN = cnt('PARTIAL'), skipped = cnt('SKIP'), blockedN = cnt('BLOCKED');
 const lowN = out.testcases.filter(t => t.status === 'PASSED (LOW CONFIDENCE)').length;
@@ -321,12 +361,14 @@ const report = {
   release_recommendation: verdict,
   verdict: VERDICT, review_status: 'DRAFT',
   recommendation_reason: `${VERDICT_LIB.verdictSummary(VERDICT)}${charterFails.length ? ` Charter FAIL: ${charterFails.join(', ')}.` : ''} | Rincian run: ${passed} passed (${lowN} LOW CONFIDENCE), ${failedN} failed, ${partialN} partial, ${skipped} skip. Mode mutasi: ${out.policy?.mode || (plan.allowMutation ? 'full' : 'safe')} (TAG ${vars.TAG}; dijalankan ${out.close?.mutationLedger?.executed ?? 0}, diblokir ${out.close?.mutationLedger?.blocked ?? 0}).${out.teardown.length ? ` Teardown: ${out.teardown.map(c => `${c.id}=${c.status}`).join(', ')}.` : (out.close?.mutationLedger?.created?.length ? ` ${out.close.mutationLedger.teardownHint}` : '')} Charter: ${out.charters.map(c => `${c.id}=${c.status}`).join(', ')}.${out.setup.length ? ` Data setup: ${out.setup.map(c => `${c.id}=${c.status}`).join(', ')} (TAG ${vars.TAG}).` : ''}${out.error ? ' Run terhenti: ' + out.error : ''}`,
-  roles: { [plan.role]: out.testcases.map(t => ({ id: t.id, title: t.title, priority: t.priority || null, role: plan.role, failure_category: t.failure_category || null, suggested_category: t.suggested_category, suggestion: t.suggestion, action: t.steps.filter(s => s.desc).map(s => s.desc).join(' > ').slice(0, 300), status: t.status, notes: t.notes.join(' | ') || '-' })) },
+  roles: { [plan.role]: out.testcases.map(t => ({ id: t.id, title: t.title, priority: t.priority || null, role: plan.role, failure_category: t.failure_category || null, triage: t.triage ? t.triage.category : null, suggested_category: t.suggested_category, suggestion: t.suggestion, action: t.steps.filter(s => s.desc).map(s => s.desc).join(' > ').slice(0, 300), status: t.status, notes: t.notes.join(' | ') || '-' })) },
   exploratory_scenarios: out.charters.map(c => ({ charter: c.title, action: c.steps.filter(s => s.desc).map(s => s.desc).join(' > ').slice(0, 250), observed: c.notes.join(' | ') || c.steps.map(s => s.detail).join(' | ').slice(0, 300), verdict: c.status })),
   evidence_files: [...out.testcases, ...out.charters].flatMap(t => (t.evidence || []).map(f => ({ filename: path.basename(f), scenario: t.id, timestamp: '-' }))),
 };
 const dir = runDir || (() => { const d = path.join(LOC.runsDir, `run_${plan.feature}_INCOMPLETE_${Date.now()}`); fs.mkdirSync(d, { recursive: true }); return d; })();
 fs.writeFileSync(path.join(dir, 'run_results.json'), JSON.stringify(out, null, 2));
+const TRI = TRIAGE.writeTriage(dir, { results: out.testcases, platform: 'android', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });
+report.triage = TRI.counts; if (ONLY) report.only = [...ONLY];
 fs.writeFileSync(path.join(dir, 'report_data.json'), JSON.stringify(report, null, 2));
 const ts = path.basename(dir).match(/\d{8}_\d{6}$/)?.[0] || Date.now();
 fs.mkdirSync(LOC.reportsDir, { recursive: true });
@@ -338,11 +380,15 @@ if (runDir && out.init?.app?.package && !process.env.QA_MOBILE_MCP_SERVER) {
   try {
     execFileSync('python3', [path.join(ROOT, 'agents/skills/mobile-qa-execution/scripts/update_ui_knowledge.py'), '--run', runDir, '--package', out.init.app.package], { stdio: 'ignore' });
     log(`Knowledge UI diperbarui: projects/<slug>/knowledge/mobile/${out.init.app.package}/ui-knowledge.md`);
+    const al = QA.activeProfile(ROOT).alias;
+    if (al) { execFileSync('python3', [path.join(ROOT, 'scripts', 'qa_selectors.py'), 'sync-mobile', '--alias', al], { stdio: 'ignore' }); log('Registry selector mobile disinkronkan (sync-mobile).'); }
   } catch { log('Knowledge UI belum diperbarui (jalankan manual update_ui_knowledge.py --run <folder run>).'); }
 }
 try {
-  QA.registerRun(ROOT, LOC, { run_id: path.basename(dir), type: 'mobile', role: plan.role, run_tag: vars.TAG || null, path: dir, plan: path.relative(ROOT, PLAN_ABS), status: out.error ? 'INCOMPLETE' : 'COMPLETED', finished_at: new Date().toISOString(), verdict, summary: { total, passed, failed: failedN, partial: partialN, blocked: blockedN, skipped }, report: path.relative(ROOT, docx) });
+  QA.registerRun(ROOT, LOC, { run_id: path.basename(dir), type: 'mobile', role: plan.role, run_tag: vars.TAG || null, path: dir, plan: path.relative(ROOT, PLAN_ABS), status: out.error ? 'INCOMPLETE' : 'COMPLETED', finished_at: new Date().toISOString(), verdict, summary: { total, passed, failed: failedN, partial: partialN, blocked: blockedN, skipped }, triage: TRI.counts, only: ONLY ? [...ONLY] : undefined, report: path.relative(ROOT, docx) });
 } catch (e) { log('runs/index.json belum diperbarui: ' + e.message); }
 log(`\n================ ${out.error ? 'RUN TIDAK SELESAI — ' : ''}${verdict} | ${passed}/${total} passed (${lowN} LOW), ${failedN} failed, ${partialN} partial, ${blockedN} blocked, ${skipped} skip ================`);
+log(`Triase: ${Object.entries(TRI.counts).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`).join(', ') || 'tidak ada kegagalan'} -> ${path.relative(ROOT, path.join(dir, 'triage.md'))}`);
+if (TRI.rerun_command) log(`Setelah eksplorasi ulang target di triage.md: ${TRI.rerun_command}`);
 log(`Evidence & hasil: ${path.relative(ROOT, dir)}`);
 process.exit(0);

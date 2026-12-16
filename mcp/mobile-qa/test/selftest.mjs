@@ -105,8 +105,8 @@ const an = g.evaluate({ action: 'tap', tier: 'anchored', isMutation: true, mutat
 ok(g.evaluate({ action: 'tap', tier: 'anchored', isMutation: true, mutationType: 'external' }).blocked, 'anchored kirim (external) di mode full tetap diblokir');
 ok(g.evaluate({ action: 'tap', id: 'app_home_drawer_menu_logout' }).blocked, 'logout menu tetap diblokir tanpa penanda');
 ok(!g.evaluate({ action: 'tap', label: 'Keluar', mutationType: 'session_end' }).blocked, 'logout dengan mutationType eksplisit jalan');
-const gx = new MutationGuard({ QA_TEST_RECIPIENT_ALLOWLIST: '081234567890,QA Tester' }); gx.setPermission(true, { mode: 'full_external' });
-ok(gx.evaluate({ action: 'tap', label: 'Kirim', screenText: 'Budi Pelanggan | +62 812-3456-7890' }).blocked === false, 'full_external: kirim ke nomor allowlist (format +62) jalan');
+const gx = new MutationGuard({ QA_TEST_RECIPIENT_ALLOWLIST: '081198765432,QA Tester' }); gx.setPermission(true, { mode: 'full_external' });
+ok(gx.evaluate({ action: 'tap', label: 'Kirim', screenText: 'Budi Pelanggan | +62 811-9876-5432' }).blocked === false, 'full_external: kirim ke nomor allowlist (format +62) jalan');
 ok(gx.evaluate({ action: 'tap', label: 'Kirim', screenText: 'Pelanggan Asli | 0899' }).blocked, 'full_external: penerima di luar allowlist diblokir');
 const gd = new MutationGuard({ QA_MUTATION_MODE: 'full' }); ok(gd.mode === 'safe' && gd.maxMode === 'full', 'QA_MUTATION_MODE .env = batas atas, mode awal tetap safe');
 gd.setPermission(true, {}); gd.resetToDefault(); ok(gd.mode === 'safe', 'resetToDefault kembali ke safe');
