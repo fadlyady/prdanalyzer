@@ -212,6 +212,11 @@ def cmd_init(args):
         if role not in troles:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'role {", ".join(troles) or "(kosong)"} — jalankan di run role tersebut'})
             continue
+        exp_layers = [layer_of(e) for e in (t.get('expected') or [])]
+        if exp_layers and 'UI' not in exp_layers and not (set(exp_layers) & set(layers)):
+            nl = ', '.join(sorted(set(exp_layers)))
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'layer {nl} tidak dipilih run ini (--layers {",".join(layers)})'})
+            continue
         why = not_ready_reason(t, platform)
         if why and not (include_draft and why.startswith('Status')):
             plan['blocked'].append({'id': t['id'], 'title': t.get('title', ''), 'priority': t.get('priority', ''), 'reason': why})
@@ -262,7 +267,7 @@ def cmd_init(args):
 
 def _check_mutation(m, loc, plan, src_tc, errs, warns):
     if m.get('category') not in RISK: errs.append(f'{loc}: mutation.category tidak valid')
-    if m.get('category') == 'financial': warns.append(f'{loc}: finansial tetap diblokir kecuali QA_FINANCIAL_SANDBOX=true')
+    if m.get('category') == 'financial': warns.append('\x00FIN ' + loc)  # digabung jadi satu baris di validate
     if m.get('category') == 'external' and plan.get('mode') not in ('full_external', 'ask'): errs.append(f'{loc}: external butuh mode full_external/ask')
     if m.get('allowUntagged'):
         data = str(m.get('data') or '').strip()
@@ -408,6 +413,11 @@ def validate(plan_path):
     if sched and not plan.get('teardown'):
         warns.append(f'{len(sched)} data terjadwal tanpa teardown (keputusan user: nonaktifkan di akhir run) — jalankan: python3 scripts/qa_plan.py add-teardown {rel(plan_path)}')
     extra_lints(plan, src_map, platform, errs, warns)
+    fin = [w[5:] for w in warns if w.startswith('\x00FIN ')]
+    warns[:] = [w for w in warns if not w.startswith('\x00FIN ')]
+    if fin:  # satu baris, bukan per langkah (policy.js: financialApproved di dialog atau QA_FINANCIAL_SANDBOX=true)
+        warns.append(f'{len(fin)} langkah financial ({", ".join(sorted({x.split("/")[0] for x in fin}))}): hanya jalan bila "finansial" '
+                     'dicentang terpisah di dialog persetujuan plan (atau QA_FINANCIAL_SANDBOX=true); tanpa itu langkah diblokir -> PARTIAL')
     if platform == 'android':
         for f in plan.get('supportFiles') or []:
             if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file (dicari di test-data/files fitur lalu runner-skill/testcase-support/fixtures/)')

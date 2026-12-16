@@ -39,6 +39,12 @@ try:
     v = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_plan.py'), 'validate', out2], capture_output=True, text=True, env=env).stdout
     ok('tidak ada check di plan' in v, 'lint: TC P2 tanpa check diberi peringatan LOW CONFIDENCE')
     ok('biasanya memunculkan dialog konfirmasi' in v, 'lint: delete tanpa langkah konfirmasi berikutnya diberi peringatan')
+    open(md, 'a').write(tc(6, 'W1 · #004 · 3 mnt', ('[API] hanya API [API x]',)))
+    out6 = os.path.join(TMP, 'p6.json'); run('--wave', 'W1', '--layers', 'ui', '--out', out6); p6 = json.load(open(out6))
+    ok('WEB-X-POS-006' not in [t['id'] for t in p6['testcases']] and any(n['id'] == 'WEB-X-POS-006' and 'layer API' in n['reason'] for n in p6['not_in_scope']),
+       'TC tanpa expected [UI] dan layernya tidak dipilih -> NOT IN SCOPE (bukan masuk plan UI)')
+    out7 = os.path.join(TMP, 'p7.json'); run('--wave', 'W1', '--layers', 'ui,api', '--out', out7); p7 = json.load(open(out7))
+    ok('WEB-X-POS-006' in [t['id'] for t in p7['testcases']], 'layer API dipilih -> TC API tetap masuk plan')
     open(md, 'a').write(tc(5, ''))
     out3 = os.path.join(TMP, 'p3.json'); run('--out', out3); p3 = json.load(open(out3))
     ok([t['id'] for t in p3['testcases']][:2] == ['WEB-X-POS-001', 'WEB-X-POS-002'], 'TC tanpa baris Eksekusi (data lama): urutan file dipertahankan')
