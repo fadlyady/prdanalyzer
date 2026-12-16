@@ -224,9 +224,10 @@ try {
   if (out.planLock.status !== 'PLAN_LOCKED') throw new Error(`Plan tidak bisa dipakai: ${out.planLock.reason || out.planLock.status}. Setujui dulu: node scripts/qa_plan_approve.mjs ${path.relative(ROOT, PLAN_ABS)}`);
   log(`PLAN ${path.basename(PLAN_ABS)} disetujui ${out.planLock.approvedBy} | role ${plan.role} | MODE ${out.planLock.mode} | TAG ${out.planLock.dataTag || '-'}`);
   const acct = String(cli('account') || plan.account || '').replace(new RegExp(`^(USER_)?${String(plan.role).toUpperCase()}_`, 'i'), '');
-  out.login = await call('qa_login_role', { role: plan.role, suffix: acct || undefined });
+  const LG = plan.login || {}; // selector form login per aplikasi (project.yaml › surfaces.<web>.login, disalin qa_plan init)
+  out.login = await call('qa_login_role', { role: plan.role, suffix: acct || undefined, usernameSelector: LG.username || undefined, passwordSelector: LG.password || undefined, submitSelector: LG.submit || undefined });
   if (out.login.status === 'NEEDS_DECISION') throw new Error(`login role ${plan.role}: akun ambigu (${(out.login.options || []).map(o => `suffix ${o.suffix} = ${o.maskedUsername}`).join(', ')}). Ulangi dengan --account <suffix> atau isi "account" di plan (plan berubah = setujui ulang).`);
-  if (out.login.status !== 'LOGIN_OK') throw new Error(`login role ${plan.role}: ${out.login.status} ${out.login.reason || ''}`);
+  if (out.login.status !== 'LOGIN_OK') throw new Error(`login role ${plan.role}: ${out.login.status} ${out.login.reason || ''}${/usernameSelector/.test(out.login.reason || '') && !LG.username ? ' -> isi project.yaml › surfaces.<surface web>.login.username lalu buat ulang plan (qa_plan.py init), atau tambahkan "login": {"username": "<selector>"} di plan.' : ''}`);
   log(`LOGIN OK (${out.login.keyUsed})`);
   takeLease(out.login.keyUsed);
   if (!flag('skip-setup')) for (const c of plan.setup || []) { const r = await runCase(c, 'setup'); setupRes.push(r); if (r.triage) log(`  ! setup ${c.id} gagal [${r.triage.category}] — TC yang memakai datanya kemungkinan BLOCKED/FAILED`); }

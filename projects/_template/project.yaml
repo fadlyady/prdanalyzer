@@ -8,6 +8,8 @@ category: <kategori-umum>         # mis. chat-crm, e-commerce, payment (bukan na
 platforms: [web]                  # web | android | ios | api | db
 surfaces:                         # surface UI produk; dipakai qa_knowledge.py coverage (Gate 0 analisa)
   web-main: { platform: web, knowledge: knowledge/web/web-main/ }   # live_app: <folder di knowledge/web/live-analyzer/> bila namanya beda
+  # url_var: <NAMA variabel URL di .secrets> (disalin ke plan web).  login: { username: "<selector>", password: "<selector>", submit: "<selector>" }
+  # -> selector form login bila form aplikasi tidak memakai type=email/name=username (disalin ke plan, diteruskan runner ke qa_login_role)
 environments:
   staging:
     web_base_url: secret:E2E_BASE_URL_STAGING

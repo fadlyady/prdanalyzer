@@ -11,7 +11,7 @@ Aturan (keputusan user 26-27 Nov 2026):
 
   python3 scripts/qa_plan.py init <02-testcases.md> --platform web|android --role <role> [--mode safe|full|full_external|ask]
                                   [--granularity plan|tc|action] [--tc ID,ID] [--include-draft] [--out <plan.json>] [--force]
-                                  [--wave W0,W1] [--day N] [--layers ui[,db,api,log]]
+                                  [--wave W0,W1] [--day N] [--layers ui[,db,api,log]] [--surface <nama surface web>]
       Wave/urutan dibaca dari baris "- **Eksekusi**: W1 · #012 · …" (qa_exec_plan.py build): TC diurutkan sesuai #, wave lain
       di luar --wave (atau di luar hari --day N dari jadwal rencana eksekusi) -> NOT IN SCOPE run ini. --layers (default ui): layer non-UI yang dipilih tetapi tidak dijalankan runner UI
       dicatat di layers_selected_not_run (status maksimal PARTIAL); layer tidak dipilih = layers_not_in_scope.
@@ -189,6 +189,12 @@ def cmd_init(args):
     }
     if platform == 'android':
         plan.update({'installPolicy': 'use_installed', 'supportFiles': []})
+    if platform == 'web':
+        surf = web_surface(opt(args, '--surface'))
+        if surf.get('url_var'):
+            plan['urlVar'] = surf['url_var']
+        if isinstance(surf.get('login'), dict):
+            plan['login'] = {k: str(v) for k, v in surf['login'].items() if k in ('username', 'password', 'submit') and v}
     include_draft = '--include-draft' in args
     waves = [w.strip().upper() for w in (opt(args, '--wave') or '').split(',') if w.strip()]
     layers = [x.strip().upper() for x in (opt(args, '--layers') or 'ui').split(',') if x.strip()]
@@ -309,6 +315,8 @@ def validate(plan_path):
     platform = plan.get('platform')
     if plan.get('schema') != 'qa-plan/v1': errs.append('schema harus qa-plan/v1')
     if platform not in ('web', 'android'): errs.append('platform harus web|android')
+    if plan.get('login') is not None and not (isinstance(plan['login'], dict) and all(k in ('username', 'password', 'submit') and isinstance(v, str) for k, v in plan['login'].items())):
+        errs.append('login harus objek {username?, password?, submit?} berisi selector (string)')
     if not str(plan.get('role') or '').strip(): errs.append('role wajib diisi (1 run = 1 role)')
     if plan.get('mode') not in ('safe', 'ask', 'full', 'full_external'): errs.append('mode harus safe|ask|full|full_external')
     if plan.get('approval_granularity') not in ('plan', 'tc', 'action'): errs.append('approval_granularity harus plan|tc|action')
@@ -425,6 +433,21 @@ def validate(plan_path):
 
 
 CONFIRM_RX = re.compile(r'\b(ya|hapus|konfirmasi|lanjut|ok|setuju|yes|confirm|delete|nonaktifkan|tutup)\b', re.I)
+
+
+def web_surface(name=None):
+    """Surface web dari project.yaml profil aktif (url_var, login). --surface memilih; tanpa itu surface web pertama yang punya login/url_var."""
+    try:
+        import exec_plan as XP  # noqa: E402
+        alias = secrets_env()[0]
+        pdir = qa_paths.project_dir(alias) if alias else None
+        surfs = (XP.read_yaml(os.path.join(pdir, 'project.yaml')).get('surfaces') or {}) if pdir else {}
+    except Exception:  # noqa: BLE001
+        return {}
+    webs = {k: v for k, v in surfs.items() if isinstance(v, dict) and v.get('platform') == 'web'}
+    if name:
+        return webs.get(name) or {}
+    return next((v for v in webs.values() if v.get('login') or v.get('url_var')), {})
 
 
 def extra_lints(plan, src_map, platform, errs, warns):

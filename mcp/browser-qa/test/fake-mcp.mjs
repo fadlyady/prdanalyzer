@@ -11,7 +11,7 @@ const H = {
   qa_init_browser: ({ featureName }) => { const loc = QA.resolveRunLocation(ROOT, featureName, '/tmp'); runDir = path.join(loc.runsDir, `run_${featureName}_${process.env.FAKE_TS || '20261201_000000'}`); fs.mkdirSync(runDir, { recursive: true });
     return out({ status: 'READY', path: '/' }); },
   qa_load_plan: () => process.env.FAKE_PLAN_REJECT ? out({ status: 'PLAN_REJECTED', reason: 'Plan belum disetujui user.' }) : out({ status: 'PLAN_LOCKED', approvedBy: 'qa', mode: 'full', dataTag: 'QAAUTO-W1' }),
-  qa_login_role: ({ role }) => out({ status: process.env.FAKE_LOGIN || 'LOGIN_OK', role, keyUsed: 'USER_OWNER_1' }),
+  qa_login_role: (a) => { trace({ tool: 'login', ...a }); return out({ status: process.env.FAKE_LOGIN || 'LOGIN_OK', role: a.role, keyUsed: 'USER_OWNER_1' }); },
   qa_navigate: (a) => { page = a.path || page; trace({ tool: 'navigate', ...a }); return out({ status: 'DONE', path: page }); },
   qa_execute_action: (a) => {
     trace({ tool: 'action', ...a });

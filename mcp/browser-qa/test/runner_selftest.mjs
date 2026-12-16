@@ -111,6 +111,7 @@ const fin = { mutation: { category: 'financial' } };
 const manPlan = { ...plan, feature: 'webman', blocked: [], not_in_scope: [], testcases: [
   tc('WEB-MB-001', [nav('N', '/a'), click('S1', 'PARTIAL', fin), { id: 'S2', tcStep: 2, manual: 'isi OTP dari WhatsApp', action: 'click', target: { text: 'Simpan' } }, click('S3', 'MISSING', ck('FAILME'))], { resources: 'wd:1@owner' }),
   tc('WEB-MAN-001', [nav('N', '/a'), click('S1', 'Simpan', fin), { id: 'S2', tcStep: 2, manual: 'isi OTP dari WhatsApp', action: 'click', target: { text: 'Simpan' }, ...ck('ok') }], { resources: 'otp:1@owner' })] };
+manPlan.login = { username: 'input:not([type=password]):visible' };
 const mpf = path.join(F, 'plans', 'webman.web.owner.plan.json'); fs.writeFileSync(mpf, JSON.stringify(manPlan));
 const before = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').length;
 run({ FAKE_MANUAL_CONFIRM: '1' }, '20261201_101010', [], mpf);
@@ -120,6 +121,7 @@ ok(mres['WEB-MB-001'].status === 'PARTIAL TEST WITH REASON' && /dilewati: mutasi
 ok(mres['WEB-MAN-001'].status === 'PASSED (LOW CONFIDENCE)' && /MANUAL/.test(mres['WEB-MAN-001'].notes.join(' ')), 'runner web: langkah manual dikonfirmasi QA -> dijalankan, status maksimal LOW CONFIDENCE');
 const after = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).slice(before);
 ok(after.length === 1 && after[0].tc === 'WEB-MAN-001', 'runner web: TC yang mutasi pertamanya diblokir tidak memakai kuota');
+ok(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_101010', 'fake_calls.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).some(c => c.tool === 'login' && c.usernameSelector === 'input:not([type=password]):visible'), 'runner web: selector form login dari plan.login diteruskan ke qa_login_role');
 run({}, '20261201_111111', ['--only', 'WEB-MAN-001'], mpf);
 const mres2 = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_111111', 'runner_results.json'), 'utf8')).testcases.find(x => x.id === 'WEB-MAN-001');
 ok(mres2.status === 'BLOCKED' && mres2.triage.category === 'environment', 'runner web: langkah manual tanpa terminal interaktif -> BLOCKED [environment], bukan FAILED');
