@@ -10,13 +10,15 @@
  *   data                data uji/file/record tidak tersedia                                  -> data        BLOCKED
  *   environment         env/akun/jaringan/sesi bermasalah                                    -> environment BLOCKED
  *   guard               PLAN_VIOLATION / aksi diblokir guard                                 -> script      BLOCKED
+ *   blocked-by-overlay  elemen ada tetapi tertutup overlay/modal/toast (klik dicegat)        -> script      BLOCKED (tambah langkah tutup di plan)
+ *   gate                tidak dijalankan karena gate W0 gagal (wave_gate.cjs)                -> environment BLOCKED
  */
 const fs = require('fs');
 const path = require('path');
 const QA = require('./qa-env.cjs');
 
-const CATEGORIES = ['selector', 'ui-change-or-defect', 'product', 'data', 'environment', 'guard'];
-const ENUM = { selector: 'script', 'ui-change-or-defect': 'script', guard: 'script', product: 'product', data: 'data', environment: 'environment' };
+const CATEGORIES = ['selector', 'ui-change-or-defect', 'blocked-by-overlay', 'product', 'data', 'environment', 'guard', 'gate'];
+const ENUM = { selector: 'script', 'ui-change-or-defect': 'script', 'blocked-by-overlay': 'script', guard: 'script', product: 'product', data: 'data', environment: 'environment', gate: 'environment' };
 const STATUS = { product: 'FAILED' }; // selain product -> BLOCKED
 
 const norm = v => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().toLowerCase() : v);
@@ -68,6 +70,7 @@ function findInRegistry(reg, target, pagePath) {
 
 const NOT_FOUND_RX = /tidak ditemukan|not found|tidak terlihat|AMBIGUOUS|ambigu|semua target gagal|Timeout .*exceeded|waiting for (locator|selector)|strict mode violation|no element|element is not (visible|attached)|detached/i;
 const DATA_RX = /File upload|tidak ada di .*fixtures|test-data|Record plan tidak bisa|secret|data uji|{{data\./i;
+const OVERLAY_RX = /intercepts pointer events|would receive the click|is covered by|obscured|overlay|backdrop/i;
 const ENV_RX = /session|socket|ECONN|net::|ERR_|not connected|terminated|device offline|browser has been closed|Target closed|DOMAIN_GUARD|domain/i;
 
 /**
@@ -80,6 +83,7 @@ function classify(f, reg) {
   if (f.kind === 'exception' || f.kind === 'login' || f.kind === 'navigate') return ENV_RX.test(why) || f.kind !== 'exception' ? 'environment' : 'selector';
   if (f.kind === 'assert') return 'product';
   if (DATA_RX.test(why)) return 'data';
+  if (OVERLAY_RX.test(why)) return 'blocked-by-overlay';
   if (ENV_RX.test(why) && !NOT_FOUND_RX.test(why)) return 'environment';
   const hit = findInRegistry(reg || [], f.target, f.page);
   return hit && hit.verified ? 'ui-change-or-defect' : 'selector';
@@ -127,6 +131,8 @@ function writeTriage(runDir, { results, platform, planFile, root, registryUsed }
     needs_triage: groups['ui-change-or-defect'].map(r => ({ tc: r.id, step: r.triage.step, target: r.triage.target, page: r.triage.page })),
     data_env_fixes: [...groups.data, ...groups.environment].map(r => ({ tc: r.id, category: r.triage.category, reason: r.triage.reason })),
     guard: groups.guard.map(r => ({ tc: r.id, step: r.triage.step, reason: r.triage.reason })),
+    overlay: groups['blocked-by-overlay'].map(r => ({ tc: r.id, step: r.triage.step, target: r.triage.target, reason: r.triage.reason })),
+    gate_blocked: groups.gate.map(r => r.id),
     rerun_only: rerun,
     rerun_command: rerun.length ? `node ${runner} ${planFile ? rel(planFile) : '<plan>'} --only ${rerun.join(',')}` : null,
   };
@@ -138,7 +144,9 @@ function writeTriage(runDir, { results, platform, planFile, root, registryUsed }
     `| product | ${data.counts.product} | Kandidat defect |`,
     `| data | ${data.counts.data} | Lengkapi lewat qa_readiness |`,
     `| environment | ${data.counts.environment} | Perbaiki env/akun/sesi |`,
-    `| guard | ${data.counts.guard} | Perbaiki plan (deklarasi/target) |`, ''];
+    `| guard | ${data.counts.guard} | Perbaiki plan (deklarasi/target) |`,
+    `| blocked-by-overlay | ${data.counts['blocked-by-overlay']} | Tambah langkah tutup modal/toast/backdrop di plan sebelum klik |`,
+    `| gate | ${data.counts.gate} | Tidak dijalankan karena gate W0 gagal — perbaiki blocker smoke lalu run ulang |`, ''];
   if (targets.length) {
     L.push('## Target untuk eksplorasi ulang', '', '| Halaman | Target | TC/langkah | Kategori | Alasan |', '| --- | --- | --- | --- | --- |');
     for (const t of targets) L.push(`| ${t.page} | \`${JSON.stringify(t.target)}\` | ${t.tc}/${t.step} | ${t.category} | ${String(t.reason || '').replace(/\|/g, '/').slice(0, 120)} |`);

@@ -65,6 +65,8 @@ const vars = { TAG: cliArg('tag') || new Date().toTimeString().slice(0, 5).repla
 const LOC = QA.resolveRunLocation(ROOT, plan.feature, QA.unassignedRunsDir(ROOT, 'android'), PLAN_ABS);
 // FASE 2: triase kegagalan, pemutus beruntun per target, run ulang sebagian
 const TRIAGE = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'triage.cjs'));
+const WG = createRequire(import.meta.url)(path.join(ROOT, 'scripts', 'lib', 'wave_gate.cjs'));
+const GATE = new WG.WaveGate(plan, { continueOnFail: process.argv.includes('--continue-on-gate-fail'), waves: cliArg('wave') ? cliArg('wave').split(',').map(s => s.trim()).filter(Boolean) : null });
 const REG = TRIAGE.loadRegistry(ROOT, 'android');
 const ONLY = cliArg('only') ? new Set(cliArg('only').split(',').map(x => x.trim()).filter(Boolean)) : null;
 const BREAK_N = Number(cliArg('breaker') ?? process.env.QA_RUNNER_BREAKER ?? 3);
@@ -317,7 +319,7 @@ try {
       if (a < (c.retries || 0)) log(`  ↻ ${c.id} gagal — diulang (percobaan ${a + 2})`);
     }
   };
-  for (const tc of plan.testcases) { if (STOP_BY_USER || SESSION_LOST) break; if (ONLY && !tc.setupRef && !tc.charterSlot && !ONLY.has(tc.id)) continue; if (ONLY && tc.charterSlot) continue; if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } out.testcases.push(await runCase(tc, 'tc')); }
+  for (const tc of WG.sortByOrder(plan.testcases)) { if (STOP_BY_USER || SESSION_LOST) break; if (ONLY && !tc.setupRef && !tc.charterSlot && !ONLY.has(tc.id)) continue; if (ONLY && tc.charterSlot) continue; if (tc.setupRef) { const c = (plan.setup || []).find(x => x.id === tc.setupRef); if (c && !process.argv.includes('--skip-setup')) await runSetup(c); continue; } if (tc.charterSlot) { for (const c of plan.charters || []) out.charters.push(await runCase(c, 'charter')); await call('qa_device_control', { action: 'restore' }); continue; } if (!GATE.selected(tc)) continue; const g = GATE.before(tc); if (g) { out.testcases.push(g); continue; } const r = WG.applyLayers(tc, await runCase(tc, 'tc')); GATE.after(tc, r); out.testcases.push(r); }
   if (STOP_BY_USER) throw new Error('Run dihentikan user di dialog persetujuan.');
   if (SESSION_LOST) throw new Error(`Sesi device terputus: ${SESSION_LOST}`);
 } catch (e) { out.error = e.message; log('ERROR', e.message); }
@@ -335,7 +337,7 @@ finally {
 if (out.error) {
   const done = new Set(out.testcases.map(t => t.id));
   for (const tc of plan.testcases || []) {
-    if (tc.setupRef || tc.charterSlot || done.has(tc.id) || (ONLY && !ONLY.has(tc.id))) continue;
+    if (tc.setupRef || tc.charterSlot || done.has(tc.id) || (ONLY && !ONLY.has(tc.id)) || !GATE.selected(tc)) continue;
     out.testcases.push({ id: tc.id, title: tc.title || '-', priority: tc.priority || null, status: 'BLOCKED', failure_category: 'environment', steps: [], evidence: [], notes: [`Tidak dijalankan: run terhenti (${out.error})`], triage: { category: 'environment', step: '-', reason: out.error } });
   }
 }
@@ -369,6 +371,8 @@ const dir = runDir || (() => { const d = path.join(LOC.runsDir, `run_${plan.feat
 fs.writeFileSync(path.join(dir, 'run_results.json'), JSON.stringify(out, null, 2));
 const TRI = TRIAGE.writeTriage(dir, { results: out.testcases, platform: 'android', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });
 report.triage = TRI.counts; if (ONLY) report.only = [...ONLY];
+report.waves = GATE.summary(out.testcases); out.waves = report.waves;
+if (report.waves && report.waves.gate.tripped) log(`\nGATE W0 GAGAL: ${report.waves.gate.failed.join(', ')}${report.waves.gate.continued ? ' (dilanjutkan)' : ' — wave berikutnya BLOCKED'}`);
 fs.writeFileSync(path.join(dir, 'report_data.json'), JSON.stringify(report, null, 2));
 const ts = path.basename(dir).match(/\d{8}_\d{6}$/)?.[0] || Date.now();
 fs.mkdirSync(LOC.reportsDir, { recursive: true });

@@ -11,6 +11,10 @@ Aturan (keputusan user 26-27 Nov 2026):
 
   python3 scripts/qa_plan.py init <02-testcases.md> --platform web|android --role <role> [--mode safe|full|full_external|ask]
                                   [--granularity plan|tc|action] [--tc ID,ID] [--include-draft] [--out <plan.json>] [--force]
+                                  [--wave W0,W1] [--layers ui[,db,api,log]]
+      Wave/urutan dibaca dari baris "- **Eksekusi**: W1 · #012 · …" (qa_exec_plan.py build): TC diurutkan sesuai #, wave lain
+      di luar --wave -> NOT IN SCOPE run ini. --layers (default ui): layer non-UI yang dipilih tetapi tidak dijalankan runner UI
+      dicatat di layers_selected_not_run (status maksimal PARTIAL); layer tidak dipilih = layers_not_in_scope.
   python3 scripts/qa_plan.py validate <plan.json>   -> skema, langkah vs TC, deklarasi mutasi & data, drift file TC
   python3 scripts/qa_plan.py summary <plan.json>    -> ringkasan scope, mutasi, aksi device, langkah manual (bahan persetujuan)
   python3 scripts/qa_plan.py ready <plan.json> [--alias A] [--no-readiness]
@@ -186,7 +190,17 @@ def cmd_init(args):
     if platform == 'android':
         plan.update({'installPolicy': 'use_installed', 'supportFiles': []})
     include_draft = '--include-draft' in args
+    waves = [w.strip().upper() for w in (opt(args, '--wave') or '').split(',') if w.strip()]
+    layers = [x.strip().upper() for x in (opt(args, '--layers') or 'ui').split(',') if x.strip()]
+    plan['layers'] = [x.lower() for x in layers]
+    if waves:
+        plan['waves'] = waves
     for t in tcs:
+        em = re.search(r'(W[0-5])\s*·\s*#(\d+)', t.get('eksekusi') or '')
+        wave, order = (em.group(1), int(em.group(2))) if em else (None, None)
+        if waves and wave and wave not in waves:
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'wave {wave} di luar run ini ({",".join(waves)})'})
+            continue
         troles = roles_of(t.get('role'))
         if role not in troles:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'role {", ".join(troles) or "(kosong)"} — jalankan di run role tersebut'})
@@ -213,16 +227,25 @@ def cmd_init(args):
                 steps.append({'id': f'E{j}', 'tcExpected': j, 'desc': re.sub(r'^\s*\[UI\]\s*', '', e), 'assert': 'TODO', 'target': {}})
         entry = {'id': t['id'], 'title': t.get('title', ''), 'priority': t.get('priority', ''), 'roles': troles,
                  'depends_on': depends_of(t), 'steps': steps, 'expected': t.get('expected') or []}
+        if wave:
+            entry['wave'] = wave; entry['order'] = order
         if layers_out:
-            entry['layers_not_in_scope'] = sorted(set(layers_out))
+            sel = sorted({x for x in layers_out if x in layers})
+            nis = sorted({x for x in layers_out if x not in layers})
+            if nis:
+                entry['layers_not_in_scope'] = nis
+            if sel:
+                entry['layers_selected_not_run'] = sel
         plan['testcases'].append(entry)
+    if all(isinstance(c.get('order'), int) for c in plan['testcases']) and plan['testcases']:
+        plan['testcases'].sort(key=lambda c: c['order'])
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if os.path.exists(out) and '--force' not in args:
         sys.exit(f'{rel(out)} sudah ada (pakai --force untuk menimpa).')
     json.dump(plan, open(out, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     todo = sum(len(t['steps']) for t in plan['testcases'])
     print(f'Kerangka plan: {rel(out)} — role {role}, {len(plan["testcases"])} TC {platform} ({todo} langkah perlu diisi), '
-          f'{len(plan["blocked"])} BLOCKED (belum siap), {len(plan["not_in_scope"])} NOT IN SCOPE (role lain).')
+          f'{len(plan["blocked"])} BLOCKED (belum siap), {len(plan["not_in_scope"])} NOT IN SCOPE (role/wave lain).')
     others = [r for r in roles if r != role]
     if others:
         print(f'Role lain di file ini: {", ".join(others)} -> buat plan/run terpisah (--role <role>).')

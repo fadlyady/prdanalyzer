@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Selftest qa_plan.py init --wave/--layers: urutan dari baris Eksekusi, wave lain NOT IN SCOPE, layer dipilih vs tidak. Data di tmp."""
+import json, os, shutil, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
+P = [0, 0]
+def ok(c, m):
+    P[0 if c else 1] += 1; print(('PASS  ' if c else 'FAIL  ') + m)
+
+def tc(i, eks, exp=('[UI] a [PRD §1]',)):
+    e = '\n'.join(f'  - {x}' for x in exp)
+    return (f'### WEB-X-POS-{i:03d}: Kasus {i}\n- **Priority**: P2 | **Type**: Functional | **Status**: Ready\n- **Platforms**: web\n'
+            f'- **Role**: {{{{role:owner}}}}\n' + (f'- **Eksekusi**: {eks}\n' if eks else '') + f'- **Steps**:\n  1. Klik "Simpan".\n- **Expected**:\n{e}\n')
+
+TMP = tempfile.mkdtemp(prefix='qa-pw-')
+try:
+    fd = os.path.join(TMP, 'projects', 'zp', 'features', 'fx'); os.makedirs(fd)
+    md = os.path.join(fd, '02-testcases.md')
+    open(md, 'w').write(tc(1, 'W1 · #003 · 5 mnt', ('[UI] a [PRD §1]', '[DB] b [DB t]', '[API] c [API x]')) + tc(2, 'W0 · #001 · 4 mnt')
+                        + tc(3, 'W4 · #009 · 7 mnt') + tc(4, 'W0 · #002 · 4 mnt'))
+    env = {**os.environ, 'QA_DATA_ROOT': TMP}
+    run = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_plan.py'), 'init', md, '--platform', 'web', '--role', 'owner', *a],
+                                    capture_output=True, text=True, env=env)
+    out = os.path.join(TMP, 'p1.json'); r = run('--wave', 'W0,W1', '--layers', 'ui,db', '--out', out)
+    p = json.load(open(out))
+    ok(r.returncode == 0 and [t['id'] for t in p['testcases']] == ['WEB-X-POS-002', 'WEB-X-POS-004', 'WEB-X-POS-001'], 'TC diurutkan sesuai # di baris Eksekusi')
+    ok([t['wave'] for t in p['testcases']] == ['W0', 'W0', 'W1'] and p['waves'] == ['W0', 'W1'], 'wave & waves tercatat di plan')
+    ok(any(n['id'] == 'WEB-X-POS-003' and 'wave W4' in n['reason'] for n in p['not_in_scope']), 'wave di luar --wave -> NOT IN SCOPE dengan alasan')
+    t1 = next(t for t in p['testcases'] if t['id'] == 'WEB-X-POS-001')
+    ok(t1.get('layers_selected_not_run') == ['DB'] and t1.get('layers_not_in_scope') == ['API'] and p['layers'] == ['ui', 'db'], 'layer dipilih (DB) vs tidak dipilih (API)')
+    out2 = os.path.join(TMP, 'p2.json'); run('--out', out2); p2 = json.load(open(out2))
+    ok(len(p2['testcases']) == 4 and 'waves' not in p2 and p2['layers'] == ['ui'], 'tanpa --wave: semua wave; layer default ui')
+    open(md, 'a').write(tc(5, ''))
+    out3 = os.path.join(TMP, 'p3.json'); run('--out', out3); p3 = json.load(open(out3))
+    ok([t['id'] for t in p3['testcases']][:2] == ['WEB-X-POS-001', 'WEB-X-POS-002'], 'TC tanpa baris Eksekusi (data lama): urutan file dipertahankan')
+finally:
+    shutil.rmtree(TMP, ignore_errors=True)
+print(f'\n{P[0]} PASS, {P[1]} FAIL'); sys.exit(1 if P[1] else 0)

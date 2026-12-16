@@ -46,6 +46,11 @@ POS lain → `happy`; non-POS P3/P4 → `extended`.
 Ukuran smoke ±10% hanya **peringatan** (`check`), bukan ambang gagal. Satu TC smoke FAILED (product/environment) cukup untuk berhenti
 karena kegagalan alur dasar membuat TC lain gagal/BLOCKED dengan sebab yang sama.
 
+Pelaksanaan (Tool B): `qa_plan.py init … [--wave W0,W1] [--layers ui,db]` membawa `wave`/`order` dari baris Eksekusi ke plan;
+runner web & mobile (`scripts/lib/wave_gate.cjs`) menjalankan sesuai urutan, menerapkan gate W0, dan menulis ringkasan per wave
+(`runner_results.json › waves`, `report_data.json › waves`). `--wave` menjalankan wave tertentu saja; `--continue-on-gate-fail`
+melanjutkan setelah gate gagal (tercatat).
+
 ## 4. Urutan di dalam wave
 
 Dependency (topological `Depends on`) → sesi `platform × role × akun` (1 run = 1 role) → `Setup group` → `Window` & budget

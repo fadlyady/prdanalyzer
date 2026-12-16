@@ -37,8 +37,8 @@ Entri tanpa nama aplikasi/data (repo agnostik). Keputusan khusus satu aplikasi d
 | D-028 | 2026-12-16 | K5: strategi eksekusi di file terpisah; nama artefak `<slug>_<fitur>_<artefak>` | `qa-paths.json`, `qa_paths.artifact()` (CS-11) | accepted | |
 | D-029 | 2026-12-16 | K6: klien sekarang Claude, harus bisa pindah ke Antigravity → adapter dari satu sumber | `scripts/qa_client_setup.py` (CS-05) | partial | |
 | D-030 | 2026-12-16 | Format Excel TC = template di repo + mapping; tidak ada format hardcode; `--legacy15` dihapus | `agents/shared/templates/testcase/`, `scripts/tc_template.py` (CS-12) | accepted | |
-| D-031 | 2026-12-16 | K8: wave W0–W5; gate W0 berhenti bila ada smoke FAILED product/environment; smoke ±10% suite (peringatan) | `standards/execution-plan.md`, `scripts/qa_exec_plan.py` (CS-10/13) | implemented | |
-| D-032 | 2026-12-16 | K10: layer yang dijalankan dipilih user per run; layer lain NOT IN SCOPE | `standards/execution-plan.md`, `qa_plan.py --layers` | accepted | |
+| D-031 | 2026-12-16 | K8: wave W0–W5; gate W0 berhenti bila ada smoke FAILED product/environment; smoke ±10% suite (peringatan) | `standards/execution-plan.md`, `scripts/qa_exec_plan.py`, `scripts/lib/wave_gate.cjs`, runner web & mobile (CS-10/13/31) | implemented | |
+| D-032 | 2026-12-16 | K10: layer yang dijalankan dipilih user per run; layer lain NOT IN SCOPE; layer dipilih yang tidak diverifikasi runner UI = PARTIAL | `standards/execution-plan.md`, `scripts/qa_plan.py` (`--layers`), `scripts/lib/wave_gate.cjs` (CS-31) | implemented | |
 | D-033 | 2026-12-16 | K11: skenario integrasi eksternal & manipulasi data berdampak dijalankan setelah skenario utama (W4), prioritas tetap | `standards/execution-plan.md`, `scripts/lib/exec_plan.py` (CS-13) | implemented | |
 | D-034 | 2026-12-16 | Est dihitung skrip (rumus + kalibrasi dari durasi aktual), bukan tebakan AI | `scripts/lib/exec_plan.py` (CS-13) | implemented | |
 | D-035 | 2026-12-16 | Selftest tidak boleh menulis ke repo (`QA_DATA_ROOT` sementara; `qa:selftest` gagal bila repo berubah) | `scripts/selftest_all.sh`, `qa_paths.DATA_ROOT` | implemented | |

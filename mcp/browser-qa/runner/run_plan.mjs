@@ -6,6 +6,8 @@
  *
  *   node mcp/browser-qa/runner/run_plan.mjs <plan.json> [--only ID,ID] [--skip-setup] [--skip-teardown]
  *                                         [--url-var E2E_BASE_URL_STAGING] [--account <suffix>] [--breaker 3]
+ *                                         [--wave W0,W1] [--continue-on-gate-fail]
+ *  - Wave (D-031): TC diurutkan sesuai baris "Eksekusi" (order); gate W0 = smoke FAILED product/environment -> wave berikutnya BLOCKED.
  *
  * Sebelum run: python3 scripts/qa_plan.py ready <plan.json>  (gerbang "plan siap batch").
  * Aturan (claude/explore-vs-batch-execution-design-20261201.md §6):
@@ -36,12 +38,14 @@ const req = createRequire(import.meta.url);
 const QA = req(path.join(ROOT, 'scripts', 'lib', 'qa-env.cjs'));
 const VERDICT_LIB = req(path.join(ROOT, 'scripts', 'lib', 'verdict.cjs'));
 const TRIAGE = req(path.join(ROOT, 'scripts', 'lib', 'triage.cjs'));
+const WG = req(path.join(ROOT, 'scripts', 'lib', 'wave_gate.cjs'));
 const PLAN_FEATURE = QA.featureFromPath(ROOT, PLAN_ABS);
 if (PLAN_FEATURE && !process.env.QA_WORK_FEATURE) process.env.QA_WORK_FEATURE = PLAN_FEATURE;
 const LOC = QA.resolveRunLocation(ROOT, plan.feature, QA.unassignedRunsDir(ROOT, 'web'), PLAN_ABS);
 const SELFTEST = Boolean(process.env.QA_BROWSER_MCP_SERVER);
 const ONLY = cli('only') ? new Set(cli('only').split(',').map(s => s.trim()).filter(Boolean)) : null;
 const REG = TRIAGE.loadRegistry(ROOT, 'web');
+const GATE = new WG.WaveGate(plan, { continueOnFail: flag('continue-on-gate-fail'), waves: cli('wave') ? cli('wave').split(',').map(s => s.trim()).filter(Boolean) : null });
 const breaker = new TRIAGE.Breaker(Number(cli('breaker') ?? process.env.QA_RUNNER_BREAKER ?? 3));
 const log = (...a) => console.log(...a);
 
@@ -176,10 +180,13 @@ try {
   if (out.login.status !== 'LOGIN_OK') throw new Error(`login role ${plan.role}: ${out.login.status} ${out.login.reason || ''}`);
   log(`LOGIN OK (${out.login.keyUsed})`);
   if (!flag('skip-setup')) for (const c of plan.setup || []) { const r = await runCase(c, 'setup'); setupRes.push(r); if (r.triage) log(`  ! setup ${c.id} gagal [${r.triage.category}] — TC yang memakai datanya kemungkinan BLOCKED/FAILED`); }
-  for (const tc of plan.testcases || []) {
+  for (const tc of WG.sortByOrder(plan.testcases || [])) {
     if (ONLY && !ONLY.has(tc.id)) continue;
+    if (!GATE.selected(tc)) continue;
     if (STOP_BY_USER || SESSION_LOST) break;
-    const r = await runCase(tc, 'tc'); results.push(r); byId.set(r.id, r); await record(r);
+    const g = GATE.before(tc);
+    if (g) { results.push(g); byId.set(g.id, g); await record(g); continue; }
+    const r = WG.applyLayers(tc, await runCase(tc, 'tc')); GATE.after(tc, r); results.push(r); byId.set(r.id, r); await record(r);
   }
   if (STOP_BY_USER) throw new Error('Run dihentikan user di dialog persetujuan.');
   if (SESSION_LOST) throw new Error(`Sesi browser terputus: ${SESSION_LOST}`);
@@ -192,7 +199,7 @@ finally {
   // TC yang belum sempat dijalankan karena run terhenti -> BLOCKED (environment)
   const done = new Set(results.map(r => r.id));
   for (const tc of plan.testcases || []) {
-    if ((ONLY && !ONLY.has(tc.id)) || done.has(tc.id)) continue;
+    if ((ONLY && !ONLY.has(tc.id)) || done.has(tc.id) || !GATE.selected(tc)) continue;
     if (!out.error) continue;
     const r = { id: tc.id, title: tc.title || '-', priority: tc.priority || null, status: 'BLOCKED', failure_category: 'environment', notes: [`Tidak dijalankan: run terhenti (${out.error})`], evidence: [], steps: [],
       triage: { category: 'environment', step: '-', reason: out.error } };
@@ -210,6 +217,8 @@ finally {
 
 // ---- hasil, triase, laporan ----
 const dir = runDir || (() => { const d = path.join(LOC.runsDir, `run_${plan.feature}_INCOMPLETE_${Date.now()}`); fs.mkdirSync(d, { recursive: true }); return d; })();
+out.waves = GATE.summary(results);
+if (out.waves && out.waves.gate.tripped) log(`\nGATE W0 GAGAL: ${out.waves.gate.failed.join(', ')}${out.waves.gate.continued ? ' (dilanjutkan: --continue-on-gate-fail)' : ' — wave berikutnya BLOCKED; laporkan blocker ke dev'}`);
 fs.writeFileSync(path.join(dir, 'runner_results.json'), JSON.stringify({ ...out, setup: setupRes, teardown: teardownRes, testcases: results }, null, 2));
 const tri = TRIAGE.writeTriage(dir, { results: [...results, ...setupRes.map(r => ({ ...r, id: `${r.id} (setup)` }))], platform: 'web', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });
 const V = VERDICT_LIB.computeVerdict({ results: results.map(r => ({ id: r.id, status: r.status, priority: r.priority, failure_category: r.failure_category })), reviewed: false });

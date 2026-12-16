@@ -74,5 +74,24 @@ run({}, '20261201_040404', [], cpf);
 const d4 = fs.readdirSync(path.join(F, 'runs')).filter(x => x.includes('INCOMPLETE'));
 const st4 = d4.length ? Object.fromEntries(JSON.parse(fs.readFileSync(path.join(F, 'runs', d4[0], 'runner_results.json'), 'utf8')).testcases.map(x => [x.id, x])) : {};
 ok(st4['WEB-OK-001']?.status === 'PASSED' && st4['WEB-CRASH-001']?.triage?.category === 'environment' && st4['WEB-AFTER-001']?.status === 'BLOCKED', 'runner web: sesi browser putus -> TC itu [environment], sisa TC BLOCKED, hasil tetap ditulis');
+// ---- wave & gate W0 (D-031) ----
+const wavePlan = { ...plan, blocked: [], not_in_scope: [], layers: ['ui', 'db'], testcases: [
+  tc('WEB-W1-002', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))], { wave: 'W1', order: 4 }),
+  tc('WEB-W0-001', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))], { wave: 'W0', order: 1 }),
+  tc('WEB-W0-002', [nav('N', '/a'), click('S1', 'Simpan', ck('FAILME'))], { wave: 'W0', order: 2 }),
+  tc('WEB-W1-001', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))], { wave: 'W1', order: 3, layers_selected_not_run: ['DB'] }),
+] };
+const wpf = path.join(F, 'plans', 'webwave.web.owner.plan.json'); fs.writeFileSync(wpf, JSON.stringify(wavePlan));
+run({}, '20261201_050505', [], wpf); const w1 = res('20261201_050505'); const wr = JSON.parse(fs.readFileSync(path.join(rd('20261201_050505'), 'runner_results.json'), 'utf8'));
+ok(wr.testcases.map(x => x.id).join(',') === 'WEB-W0-001,WEB-W0-002,WEB-W1-001,WEB-W1-002', 'runner web: TC diurutkan sesuai order rencana eksekusi');
+ok(w1['WEB-W0-002'].status === 'FAILED' && w1['WEB-W1-001'].status === 'BLOCKED' && w1['WEB-W1-001'].triage.category === 'gate' && !calls('20261201_050505').some(c => c.tcId === 'WEB-W1-001'),
+  'runner web: smoke W0 FAILED product -> wave berikutnya BLOCKED [gate] tanpa dijalankan');
+ok(wr.waves && wr.waves.gate.tripped && wr.waves.gate.failed.join() === 'WEB-W0-002' && wr.waves.per_wave.W1.blocked === 2, 'runner web: ringkasan per wave + hasil gate di runner_results.json');
+ok(JSON.parse(fs.readFileSync(path.join(rd('20261201_050505'), 'triage.json'), 'utf8')).counts.gate === 2, 'triase: kategori gate terhitung');
+run({}, '20261201_060606', ['--continue-on-gate-fail'], wpf); const w2 = res('20261201_060606');
+ok(w2['WEB-W1-002'].status === 'PASSED' && w2['WEB-W1-001'].status === 'PARTIAL TEST WITH REASON' && /Layer DB dipilih/.test(w2['WEB-W1-001'].notes.join(' ')),
+  'runner web: --continue-on-gate-fail melanjutkan; layer DB dipilih tapi tidak diverifikasi -> PARTIAL');
+run({}, '20261201_070707', ['--wave', 'W1'], wpf); const w3 = res('20261201_070707');
+ok(Object.keys(w3).sort().join(',') === 'WEB-W1-001,WEB-W1-002', 'runner web: --wave W1 hanya menjalankan wave itu (tanpa gate)');
 fs.rmSync(P, { recursive: true, force: true });
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

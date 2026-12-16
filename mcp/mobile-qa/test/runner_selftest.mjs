@@ -67,6 +67,15 @@ ok(T5.counts.selector === 4 && T5.explore_targets.length === 1 && /--only/.test(
 spawnSync('node', [path.join(here, '../runner/run_plan.mjs'), pf2, '--only', 'MOB-S-005'], { cwd: path.join(here, '..'), encoding: 'utf8', env: { ...process.env, QA_ACTIVE_PROFILE: 'ZZ_SELFTEST', QA_WORKSPACE_ROOT: ROOT, QA_MOBILE_MCP_SERVER: path.join(here, 'fake-mcp.mjs'), FAKE_TS: '20261201_060606' } });
 const d6 = read('20261201_060606');
 ok(d6.roles.agent.map(x => x.id).join(',') === 'MOB-S-005' && d6.only && d6.only[0] === 'MOB-S-005', 'runner mobile: --only hanya menjalankan & mencatat TC yang diminta');
+// ---- wave & gate W0 (D-031) ----
+const plan3 = { ...plan, blocked: [], not_in_scope: [], testcases: [
+  { ...tcm('MOB-W1-001', 'ADA'), wave: 'W1', order: 3 }, { ...plan.testcases[8], id: 'MOB-W0-002', wave: 'W0', order: 2 }, { ...tcm('MOB-W0-001', 'ADA'), wave: 'W0', order: 1 }] };
+const pf3 = path.join(F, 'plans', 'mobdemo3.android.agent.plan.json'); fs.writeFileSync(pf3, JSON.stringify(plan3));
+spawnSync('node', [path.join(here, '../runner/run_plan.mjs'), pf3], { cwd: path.join(here, '..'), encoding: 'utf8', env: { ...process.env, QA_ACTIVE_PROFILE: 'ZZ_SELFTEST', QA_WORKSPACE_ROOT: ROOT, QA_MOBILE_MCP_SERVER: path.join(here, 'fake-mcp.mjs'), FAKE_TS: '20261201_070707' } });
+const d7 = read('20261201_070707'); const s7 = Object.fromEntries(d7.roles.agent.map(x => [x.id, x]));
+ok(d7.roles.agent.slice(0, 3).map(x => x.id).join(',') === 'MOB-W0-001,MOB-W0-002,MOB-W1-001', 'runner mobile: TC diurutkan sesuai order');
+ok(s7['MOB-W0-002'].status === 'FAILED' && s7['MOB-W1-001'].status === 'BLOCKED' && /gate W0/.test(s7['MOB-W1-001'].notes) && d7.waves && d7.waves.gate.tripped,
+  'runner mobile: smoke W0 FAILED -> wave berikutnya BLOCKED [gate] + ringkasan wave di report_data');
 fs.rmSync(P, { recursive: true, force: true });
 if (failN) { console.log(r1.stdout.slice(-3000)); }
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);
