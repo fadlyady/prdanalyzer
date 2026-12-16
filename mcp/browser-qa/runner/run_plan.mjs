@@ -274,7 +274,7 @@ if (LEASED) { const fdir = QA.featureFromPath(ROOT, PLAN_ABS) ? path.dirname(pat
 if (out.waves && out.waves.gate.tripped) log(`\nGATE W0 GAGAL: ${out.waves.gate.failed.join(', ')}${out.waves.gate.continued ? ' (dilanjutkan: --continue-on-gate-fail)' : ' — wave berikutnya BLOCKED; laporkan blocker ke dev'}`);
 fs.writeFileSync(path.join(dir, 'runner_results.json'), JSON.stringify({ ...out, setup: setupRes, teardown: teardownRes, testcases: results }, null, 2));
 const tri = TRIAGE.writeTriage(dir, { results: [...results, ...setupRes.map(r => ({ ...r, id: `${r.id} (setup)` }))], platform: 'web', planFile: PLAN_ABS, root: ROOT, registryUsed: REG.length });
-const V = VERDICT_LIB.computeVerdict({ results: results.map(r => ({ id: r.id, status: r.status, priority: r.priority, failure_category: r.failure_category })), reviewed: false });
+const V = VERDICT_LIB.computeVerdict({ results: results.map(r => ({ id: r.id, status: r.status, priority: r.priority, failure_category: r.failure_category })), reviewed: false, restricted: Boolean(out.planLock && out.planLock.restricted) });
 const cnt = p => results.filter(r => (r.status || '').startsWith(p)).length;
 const summary = { total: results.length, passed: cnt('PASSED'), passed_low: results.filter(r => r.status === 'PASSED (LOW CONFIDENCE)').length, failed: cnt('FAILED'), partial: cnt('PARTIAL'), blocked: cnt('BLOCKED'), not_in_scope: cnt('NOT IN SCOPE') };
 let report = null;

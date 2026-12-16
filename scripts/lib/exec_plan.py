@@ -212,12 +212,18 @@ def read_ledger(fdir):
 class Plan:
     def __init__(self):
         self.rows, self.errors, self.warnings, self.shifts, self.days = [], [], [], [], []
+        self.deprecated = []
 
 
 def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, platforms=None, used_today=None,
           auto_est=None):
     """tcs: hasil tc_parser.parse. Mengembalikan Plan (rows berurutan dengan wave, urutan, hari, est)."""
     P = Plan(); project = project or {}; resources = resources or {}; auto_est = auto_est or {}
+    # TC usang (Status Deprecated/Usang) tidak dijadwalkan dan tidak dihitung Est; tetap ada di file TC & Excel.
+    P.deprecated = [t['id'] for t in tcs if str(t.get('status') or '').strip().lower() in ('deprecated', 'usang')]
+    if P.deprecated:
+        tcs = [t for t in tcs if t['id'] not in set(P.deprecated)]
+        P.warnings.append(f"{len(P.deprecated)} TC usang tidak dijadwalkan: {', '.join(P.deprecated)}.")
     coef = coefficients(project); kinds = resources.get('kinds') or {}
     hr = high_risk_ids(analysis_text)
     by_id = {t['id']: t for t in tcs}

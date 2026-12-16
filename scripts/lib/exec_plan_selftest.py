@@ -126,6 +126,10 @@ try:
     r = run(S('qa_exec_plan.py'), 'build', fd); ok(r.returncode == 1 and 'TIDAK dibuat' in r.stdout, 'build menolak bila ada error check')
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
+# TC usang tidak dijadwalkan
+_tcs = parse(tc(1) + tc(2).replace('**Status**: Ready', '**Status**: Deprecated'))
+_pl = XP.build(_tcs)
+ok([r['id'] for r in _pl.rows] == ['WEB-X-POS-001'] and _pl.deprecated == ['WEB-X-POS-002'], 'TC Deprecated tidak dijadwalkan & dicatat di peringatan')
 # ledger kuota dibaca lintas fitur satu project (kuota per akun, bukan per fitur)
 _fa = os.path.join(TMP, 'projects', 'lx', 'features', 'fa'); _fb = os.path.join(TMP, 'projects', 'lx', 'features', 'fb')
 for _d, _n in ((_fa, 2), (_fb, 3)):

@@ -369,7 +369,7 @@ const cnt = st => out.testcases.filter(t => t.status.startsWith(st)).length;
 const total = out.testcases.length, passed = cnt('PASSED'), failedN = cnt('FAILED'), partialN = cnt('PARTIAL'), skipped = cnt('SKIP'), blockedN = cnt('BLOCKED');
 const lowN = out.testcases.filter(t => t.status === 'PASSED (LOW CONFIDENCE)').length;
 // Verdict dari modul tunggal (standar status-verdict-evidence §3). Charter tidak mengubah verdict TC, tetapi FAIL dicatat.
-const VERDICT = VERDICT_LIB.computeVerdict({ results: out.testcases, reviewed: false });
+const VERDICT = VERDICT_LIB.computeVerdict({ results: out.testcases, reviewed: false, restricted: Boolean(out.plan && out.plan.restricted) });
 const verdict = VERDICT.verdict;
 const charterFails = out.charters.filter(c => /^FAIL/i.test(c.status || '')).map(c => c.id);
 const app = out.init?.app || {}; const dev = out.init?.device || {};
@@ -382,7 +382,7 @@ const report = {
   run_role: plan.role, account: out.login?.credentialKey || null, run_tag: vars.TAG || null,
   plan: { file: path.relative(ROOT, PLAN_ABS), sha256: out.plan?.sha256 || null, approved_by: out.plan?.approvedBy || null, mode: out.policy?.mode || null },
   release_recommendation: verdict,
-  verdict: VERDICT, review_status: 'DRAFT',
+  verdict: VERDICT, review_status: 'DRAFT', restricted: Boolean(out.plan && out.plan.restricted),
   recommendation_reason: `${VERDICT_LIB.verdictSummary(VERDICT)}${charterFails.length ? ` Charter FAIL: ${charterFails.join(', ')}.` : ''} | Rincian run: ${passed} passed (${lowN} LOW CONFIDENCE), ${failedN} failed, ${partialN} partial, ${skipped} skip. Mode mutasi: ${out.policy?.mode || (plan.allowMutation ? 'full' : 'safe')} (TAG ${vars.TAG}; dijalankan ${out.close?.mutationLedger?.executed ?? 0}, diblokir ${out.close?.mutationLedger?.blocked ?? 0}).${out.teardown.length ? ` Teardown: ${out.teardown.map(c => `${c.id}=${c.status}`).join(', ')}.` : (out.close?.mutationLedger?.created?.length ? ` ${out.close.mutationLedger.teardownHint}` : '')} Charter: ${out.charters.map(c => `${c.id}=${c.status}`).join(', ')}.${out.setup.length ? ` Data setup: ${out.setup.map(c => `${c.id}=${c.status}`).join(', ')} (TAG ${vars.TAG}).` : ''}${out.error ? ' Run terhenti: ' + out.error : ''}`,
   roles: { [plan.role]: out.testcases.map(t => ({ id: t.id, title: t.title, priority: t.priority || null, role: plan.role, failure_category: t.failure_category || null, triage: t.triage ? t.triage.category : null, suggested_category: t.suggested_category, suggestion: t.suggestion, action: t.steps.filter(s => s.desc).map(s => s.desc).join(' > ').slice(0, 300), status: t.status, notes: t.notes.join(' | ') || '-' })) },
   exploratory_scenarios: out.charters.map(c => ({ charter: c.title, action: c.steps.filter(s => s.desc).map(s => s.desc).join(' > ').slice(0, 250), observed: c.notes.join(' | ') || c.steps.map(s => s.detail).join(' | ').slice(0, 300), verdict: c.status })),

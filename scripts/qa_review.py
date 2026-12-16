@@ -161,7 +161,7 @@ def main():
     if review and data.get('run_validity') == 'INVALID' and not review.get('acknowledge_violations'):
         sys.exit('Run INVALID (pelanggaran plan/guard atau mutasi tanpa persetujuan). Periksa plan_conformance.json & mutation_ledger.jsonl, '
                  'lalu isi "acknowledge_violations": true dan jelaskan di "notes" sebelum verdict dilepas.')
-    v = compute_verdict(items, data.get('risks'), reviewed=bool(review))
+    v = compute_verdict(items, data.get('risks'), reviewed=bool(review), restricted=bool(data.get('restricted')))
     decision = (review or {}).get('decision')
     if decision and decision != v['verdict'] and not str(review.get('decision_reason') or '').strip():
         sys.exit(f"Override verdict {v['verdict']} -> {decision} wajib diisi decision_reason.")

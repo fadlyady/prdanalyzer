@@ -98,7 +98,8 @@ def main():
     inv = load(os.path.join(run, 'data_inventory.json'), {}) or {}
     pending_teardown = [x for x in inv.get('items', []) if x.get('lifecycle') == 'scheduled' and x.get('teardown') not in ('nonaktif', 'dihapus', 'keep')]
     warnings = [e for e in ledger if e.get('status') == 'WARNING']
-    v = compute_verdict(res, None, reviewed=os.path.isfile(os.path.join(run, 'review.json')))
+    restricted = bool(meta.get('restricted'))
+    v = compute_verdict(res, None, reviewed=os.path.isfile(os.path.join(run, 'review.json')), restricted=restricted)
     rec, reason = v['verdict'], verdict_summary(v)
     if invalid and rec in ('GO', 'CONDITIONAL GO'):
         rec = 'INSUFFICIENT DATA'
@@ -123,6 +124,7 @@ def main():
         'evidence_files': [{'filename': f, 'scenario': f.split('_')[0], 'timestamp': '-'} for f in sorted(os.listdir(run)) if f.endswith('.png')],
         'scope_statement': f"Scope run: layer UI web untuk {counts['total'] - counts['skip'] - counts['not_in_scope']} dari {counts['total']} TC, environment {meta.get('environment', 'staging')}. Layer API/DB: NOT IN SCOPE kecuali dicatat di kolom layer.",
         'run_validity': 'INVALID' if invalid else 'VALID',
+        'restricted': restricted,
         'plan_conformance': conf and {'plan': conf.get('plan'), 'sha': (conf.get('plan_sha256') or '')[:12], 'approved_by': conf.get('approved_by'), 'mode': conf.get('mode'),
                                       'granularity': conf.get('granularity'), 'violations': [x.get('reason') for x in conf.get('violations', [])][:20], 'cases': conf.get('cases')},
         'mutation': {'executed': len(executed), 'approved': len(approved), 'blocked': sum(1 for e in ledger if e.get('status') == 'BLOCKED'),

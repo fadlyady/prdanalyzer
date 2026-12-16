@@ -81,6 +81,8 @@ def run_results(fdir):
         rd = load(os.path.join(_qp().data_path(p), 'report_data.json'))
         if not rd:
             continue
+        if rd.get('restricted'):  # run "Dibatasi" = bukti alur, bukan hasil uji (D-047) -> tidak menimpa hasil nyata
+            continue
         platform = 'android' if (r.get('type') == 'mobile' or 'android' in str(rd.get('environment', '')).lower()) else 'web'
         when = r.get('finished_at') or r.get('registered_at') or ''
         reviewed = str(rd.get('review_status', '')).upper().startswith('REVIEWED')

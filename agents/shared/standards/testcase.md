@@ -10,7 +10,7 @@ kebenaran (kanonik); Excel adalah hasil ekspor **mengikuti template di repo** (�
 | --- | --- |
 | Heading | `### <ID>: <judul>` dengan ID `<PLATFORM atau ALL>-<MODUL>-<SUB>-<TIPE>-<SEQ>` (immutable). TIPE: POS, NEG, BVA, SEC, CON, EXP |
 | Covers | `AC-xx`, `RSK-xxx`, `Q-xx` |
-| Priority / Type / Status | `P1`–`P4` / Functional, Negative, Boundary, Security, Concurrency, Exploratory / Draft, Ready |
+| Priority / Type / Status | `P1`–`P4` / Functional, Negative, Boundary, Security, Concurrency, Exploratory / Draft, Ready, Deprecated (usang: tidak dijadwalkan; alasan di `Blocked by`) |
 | Platforms | `web`, `android`, `ios`, `api`, `db` (satu atau lebih) |
 | Layers | layer yang punya expected: `UI`, `API`, `DB`, `LOG` |
 | Role | `{{role:<alias>}}` (mis. `{{role:owner}}`); jangan tulis akun asli. Skenario sama untuk beberapa role: `{{role:owner}}, {{role:agent}}` (dijalankan di run setiap role, harus lolos di semua) |

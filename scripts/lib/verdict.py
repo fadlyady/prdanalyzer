@@ -28,7 +28,8 @@ def norm_priority(p):
     return f'P{m.group(1)}' if m else None
 
 
-def compute_verdict(results=None, risks=None, reviewed=False):
+def compute_verdict(results=None, risks=None, reviewed=False, restricted=False):
+    """restricted=True: run disetujui "Dibatasi" (hanya-baca) -> selalu INSUFFICIENT DATA (D-047)."""
     results, risks = results or [], risks or []
     reasons, conditions = [], []
     counts = dict(total=len(results), passed=0, passed_low=0, partial=0, failed_product=0, failed_other=0,
@@ -78,7 +79,10 @@ def compute_verdict(results=None, risks=None, reviewed=False):
         if lvl in ('critical', 'high') and not any(t in passed_ids for t in (k.get('tc_ids') or [])):
             reasons.append(f'Risiko {k.get("id")} ({k.get("level")}) belum punya satu pun TC PASSED dalam scope.')
 
-    if not executed:
+    if restricted:
+        verdict = 'INSUFFICIENT DATA'
+        reasons.insert(0, 'Run hanya-baca (persetujuan "Dibatasi"): bukti alur, bukan dasar keputusan rilis.')
+    elif not executed:
         verdict = 'INSUFFICIENT DATA'
         reasons.append('Tidak ada TC yang benar-benar dieksekusi (semua BLOCKED/SKIP/NOT IN SCOPE atau kosong).')
     elif reasons:

@@ -29,6 +29,8 @@ Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta
 5. Verdict rilis keseluruhan hanya bila gabungan scope semua run menutup semua layer AC P1/P2 yang dideklarasikan analisa.
 6. Exploratory/charter yang tidak dijalankan ditulis "tidak dijalankan" — tidak pernah PASS default.
 7. **INSUFFICIENT DATA** juga dipakai bila tidak ada TC yang benar-benar dieksekusi (semua BLOCKED/SKIP/NOT IN SCOPE).
+8. Run yang disetujui **"Dibatasi" (hanya-baca)** selalu `INSUFFICIENT DATA` (bukti alur, bukan dasar rilis) dan tidak ikut
+   status gabungan fitur (`qa_feature_summary.py`), sehingga tidak menimpa hasil run nyata (D-047).
 8. Aturan konservatif selama belum direview: FAILED tanpa `failure_category` dianggap `product`; TC tanpa prioritas dianggap P1.
 
 **Implementasi tunggal:** `scripts/lib/verdict.cjs` (runner JS) dan `scripts/lib/verdict.py` (laporan, review, kalkulasi) —
