@@ -41,7 +41,7 @@ verdict, menulis `report_data.json`, laporan `reports/Report_<run>_REVIEWED.docx
 
 **Audit laporan lama:** `python3 scripts/qa_audit_reports.py` menandai run/laporan yang dibuat sebelum perbaikan P0
 (charter bawaan, verdict tidak sesuai hitung ulang) di `runs/index.json` (`audit.tainted`) dan menulis ringkasan ke
-`projects/<slug>/features/_audit/` (lokal). Laporan bertanda tidak dipakai untuk keputusan sebelum di-review ulang.
+`projects/_audit/` (lintas project, lokal). Laporan bertanda tidak dipakai untuk keputusan sebelum di-review ulang.
 
 ## 4. Evidence minimum per run (`runs/<run-id>/`)
 

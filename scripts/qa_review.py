@@ -78,7 +78,8 @@ def pending():
         except (OSError, ValueError):
             continue
     # engine verdict/laporan berubah setelah audit terakhir -> sarankan audit ulang
-    audits = glob.glob(os.path.join(qa_paths.DATA_ROOT, 'projects', '*', 'features', '_audit', 'report-audit-*.json'))
+    audits = (glob.glob(os.path.join(qa_paths.DATA_ROOT, 'projects', '_audit', 'report-audit-*.json'))
+              + glob.glob(os.path.join(qa_paths.DATA_ROOT, 'projects', '*', 'features', '_audit', 'report-audit-*.json')))  # lokasi lama
     last_audit = max((os.path.getmtime(a) for a in audits), default=0)
     eng = [f for f in ENGINE_FILES if os.path.isfile(os.path.join(ROOT, f)) and os.path.getmtime(os.path.join(ROOT, f)) > last_audit]
     if brief:

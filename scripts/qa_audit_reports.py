@@ -7,7 +7,7 @@ Deteksi:
   verdict_mismatch   verdict tertulis berbeda dengan hitung ulang modul tunggal scripts/lib/verdict.py
                      (FAILED tanpa failure_category dianggap product; prioritas kosong dianggap P1)
 
-Hasil: projects/<slug>/features/_audit/report-audit-<tanggal>.json & .md (lokal, tidak di-commit) dan penanda "audit" pada entri
+Hasil: projects/_audit/report-audit-<tanggal>.json & .md (lintas project, lokal, tidak di-commit) dan penanda "audit" pada entri
 runs/index.json fitur terkait. Laporan lama tidak diubah; buat ulang lewat review (scripts/qa_review.py).
 
 Pemakaian: python3 scripts/qa_audit_reports.py [--no-index]
@@ -107,12 +107,8 @@ def main():
             iss.append({'type': 'charter_default', 'detail': f'{len(hits)} teks charter PASS bawaan (bukan hasil nyata)'})
         rep_res.append({'report': rel(p), 'verdict_in_doc': m.group(1).strip() if m else None, 'reviewed_name': '_REVIEWED' in p, 'issues': iss})
 
-    try:
-        alias = json.loads(subprocess.run([sys.executable, os.path.join(HERE, 'qa_feature.py'), 'where'], capture_output=True, text=True).stdout)['alias']
-    except Exception:  # noqa: BLE001
-        alias = 'UNKNOWN'
-    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
-    out_dir = os.path.join(qa_paths.features_dir(alias), '_audit')
+    # audit mencakup semua project -> satu lokasi lintas project (lokal, di-gitignore), bukan folder project aktif
+    out_dir = os.path.join(DATA_ROOT, 'projects', '_audit')
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d')
     summary = {
