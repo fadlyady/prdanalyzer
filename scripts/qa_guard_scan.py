@@ -73,6 +73,33 @@ def read_env_values():
                 vals.add(v)
     return vals
 
+def secret_matchers(vals):
+    """[(nilai, fungsi cocok)]. Nilai pendek (<8) atau numerik saja dicocokkan sebagai TOKEN UTUH agar nomor/angka
+    dummy di kode tidak dianggap bocor (mis. PIN 6 digit di dalam nomor telepon contoh); nilai lain dicocokkan substring."""
+    out = []
+    for v in vals:
+        if len(v) < 8 or v.isdigit():
+            rx = re.compile(r'(?<![0-9A-Za-z])' + re.escape(v) + r'(?![0-9A-Za-z])')
+            out.append((v, lambda line, rx=rx: rx.search(line) is not None))
+        else:
+            out.append((v, lambda line, v=v: v in line))
+    return out
+
+def read_generic_terms():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib', 'guard_generic_terms.txt')
+    if not os.path.isfile(p):
+        return set()
+    return {l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')}
+
+def filter_testdata(vals, generic):
+    """Buang nilai TC lokal yang hampir pasti generik: satu kata < 8 karakter, atau istilah UI umum."""
+    out = set()
+    for v in vals:
+        if (' ' not in v and len(v) < 8) or v.lower() in generic:
+            continue
+        out.add(v)
+    return out
+
 def read_denylist():
     p = os.path.join(ROOT, '.secrets', 'denylist.txt')
     if not os.path.isfile(p):
@@ -132,7 +159,7 @@ def content_of(path, staged):
 def main(args):
     staged = '--staged' in args
     files = file_list(args)
-    secrets, deny = read_env_values(), read_denylist()
+    secrets, deny = secret_matchers(read_env_values()), read_denylist()
     findings = []
     for f in files:
         rel = f.replace('\\', '/')
@@ -146,8 +173,8 @@ def main(args):
         low = text.lower()
         for i, line in enumerate(text.splitlines(), 1):
             l = line.lower()
-            for v in secrets:
-                if v in line:
+            for v, hit in secrets:
+                if hit(line):
                     findings.append((rel, i, 'secret-value', mask(v)))
             for t in deny:
                 if t in l:
@@ -161,7 +188,7 @@ def main(args):
                     findings.append((rel, i, 'email', mask(m.group(0))))
     # Peringatan: data uji dari TC lokal muncul di baris yang baru ditambahkan (tidak menolak commit)
     if staged:
-        tdata = read_work_testdata()
+        tdata = filter_testdata(read_work_testdata(), read_generic_terms())
         warns = []
         for f in files:
             if re.match(r'^(work|projects)/', f):
@@ -171,9 +198,12 @@ def main(args):
                     if re.search(r'(?<![\w])' + re.escape(v) + r'(?![\w])', line):
                         warns.append((f, mask(v)))
         if warns:
-            print(f'[QA GUARD] PERINGATAN: {len(warns)} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
-            for f, v in sorted(set(warns))[:50]:
+            print(f'[QA GUARD] PERINGATAN: {len(set(warns))} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
+            uniq = sorted(set(warns))
+            for f, v in uniq[:20]:
                 print(f'  {f}  {v}')
+            if len(uniq) > 20:
+                print(f'  … dan {len(uniq) - 20} lainnya')
             print('  Bila itu data uji/nama aplikasi, ganti dengan contoh generik sebelum push (tambahkan ke .secrets/denylist.txt agar diblokir).')
     if findings:
         print(f'[QA GUARD] DITOLAK: {len(findings)} temuan pada {len({x[0] for x in findings})} file.')
