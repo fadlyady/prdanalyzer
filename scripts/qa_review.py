@@ -3,7 +3,8 @@
 
 Pemakaian:
   python3 scripts/qa_review.py <folder-run> --init          # buat review.json kerangka dari hasil run
-  python3 scripts/qa_review.py <folder-run>                 # terapkan review.json -> report_data.json + DOCX baru
+  python3 scripts/qa_review.py <folder-run> [--no-refresh]  # terapkan review.json -> report_data.json + DOCX baru, lalu
+                                                            # perbarui status per TC (qa_feature_summary + qa_tc_status)
   python3 scripts/qa_review.py <folder-run> --check         # tampilkan verdict hasil hitung ulang tanpa menulis
   python3 scripts/qa_review.py --pending [--project slug] [--days N] [--brief]
                                                             # run yang belum direview + laporan tercemar (CS-34; awal sesi)
@@ -183,7 +184,7 @@ def main():
     data['recommendation_reason'] = reason
     data['qa_lead'] = f"{review['reviewer']} (reviewer)"
     review['reviewed_at'] = review.get('reviewed_at') or datetime.now(timezone.utc).isoformat()
-    review['applied'] = applied
+    review['applied'] = applied or review.get('applied') or []  # jalankan ulang tidak menghapus catatan koreksi sebelumnya
     review['computed_verdict'] = v['verdict']
     json.dump(review, open(rv, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     json.dump(data, open(rd, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
@@ -209,6 +210,18 @@ def main():
                            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception as e:  # noqa: BLE001
         print(f'[WARN] runs/index.json belum diperbarui: {e}')
+
+    # status hasil uji di file test case & rencana eksekusi ikut hasil review (D-038)
+    if os.path.basename(parent) == 'runs' and '--no-refresh' not in sys.argv:
+        fdir = os.path.dirname(parent)
+        platform = 'android' if 'android' in str(data.get('environment', '')).lower() else 'web'
+        for cmd in ([os.path.join(HERE, 'qa_feature_summary.py'), fdir, '--no-docx'],
+                    [os.path.join(HERE, 'qa_tc_status.py'), fdir, '--platform', platform]):
+            r = subprocess.run([sys.executable, *cmd], capture_output=True, text=True)
+            if r.returncode:
+                print(f'[WARN] {os.path.basename(cmd[0])} gagal: {(r.stderr or r.stdout).strip()[-300:]}'); break
+        else:
+            print(f'Status hasil uji diperbarui di file test case & rencana eksekusi ({platform}).')
 
 
 if __name__ == '__main__':
