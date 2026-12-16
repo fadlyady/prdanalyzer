@@ -1,5 +1,12 @@
 {
   "_doc": "Satu-satunya peta lokasi folder. Dibaca scripts/lib/qa-env.cjs (Node) dan scripts/lib/qa_paths.py (Python). Ubah struktur folder di sini saja.",
+  "_doc_data_keys": "Kunci di data_keys menunjuk DATA (project, rahasia, run). Lokasinya relatif ke QA_DATA_ROOT bila di-set (dipakai selftest agar tidak menulis ke repo), selain itu root repo.",
+  "data_keys": [
+    "projects",
+    "project_registry",
+    "secrets",
+    "unassigned_runs"
+  ],
   "projects": "projects",
   "project_files": [
     "project.yaml",

@@ -21,6 +21,11 @@ sys.path.insert(0, os.path.join(HERE, 'lib'))
 from tc_parser import parse, roles_of, not_ready_reason  # noqa: E402
 from verdict import compute_verdict, verdict_summary, norm_status  # noqa: E402
 
+
+def _qp():
+    import qa_paths  # noqa: E402  (scripts/lib di sys.path)
+    return qa_paths
+
 GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 RANK = {'FAILED': 6, 'BLOCKED': 5, 'PARTIAL': 4, 'SKIP': 3, 'PASSED_LOW': 2, 'PASSED': 1, 'UNKNOWN': 5}
 EXEC_PLATFORMS = ('web', 'android')
@@ -37,7 +42,8 @@ def feature_dir(arg):
     if os.path.isdir(arg):
         return os.path.abspath(arg)
     alias = None
-    envf = os.path.join(ROOT, '.env')
+    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
+    envf = qa_paths.env_file()
     if os.path.exists(envf):
         for line in open(envf, encoding='utf-8'):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):
@@ -72,7 +78,7 @@ def run_results(fdir):
         p = r.get('path')
         if not p:
             continue
-        rd = load(os.path.join(ROOT, p, 'report_data.json'))
+        rd = load(os.path.join(_qp().data_path(p), 'report_data.json'))
         if not rd:
             continue
         platform = 'android' if (r.get('type') == 'mobile' or 'android' in str(rd.get('environment', '')).lower()) else 'web'

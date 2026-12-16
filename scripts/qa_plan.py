@@ -70,10 +70,10 @@ def _parse_env(path):
 
 def secrets_env():
     """Isi .secrets/<profil aktif>.env (dipakai hanya untuk cek nama key & mencari data pribadi literal; nilai tidak pernah dicetak)."""
-    base = _parse_env(os.path.join(ROOT, '.env'))
+    base = _parse_env(qa_paths.env_file())
     alias = (os.environ.get('QA_ACTIVE_PROFILE') or base.get('QA_ACTIVE_PROFILE') or '').strip()
     if not alias: return None, {}
-    return alias, _parse_env(os.path.join(ROOT, '.secrets', f'{alias}.env'))
+    return alias, _parse_env(qa_paths.secrets_file(alias))
 
 
 def personal_values(env):
@@ -280,8 +280,8 @@ def validate(plan_path):
     role = str(plan.get('role') or '').lower()
     src = (plan.get('source') or {}).get('testcases')
     src_map = None
-    if src and os.path.exists(os.path.join(ROOT, src)):
-        sp = os.path.join(ROOT, src); src_map = {t['id']: t for t in parse(open(sp, encoding='utf-8').read())}
+    if src and os.path.exists(qa_paths.data_path(src)):
+        sp = qa_paths.data_path(src); src_map = {t['id']: t for t in parse(open(sp, encoding='utf-8').read())}
         if (plan.get('source') or {}).get('sha256') != sha(sp):
             warns.append(f'file test case berubah sejak plan dibuat ({src}) — pastikan langkah plan masih sesuai.')
     elif src:

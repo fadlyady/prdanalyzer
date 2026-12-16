@@ -23,6 +23,9 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
+import qa_paths  # noqa: E402
+DATA_ROOT = qa_paths.DATA_ROOT  # data run/laporan (QA_DATA_ROOT di selftest)
+sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict  # noqa: E402
 
 HARDCODED = [  # runner browser lama (universal_executor) — selalu PASS
@@ -89,9 +92,9 @@ def audit_run(run):
 
 
 def main():
-    runs = sorted({os.path.dirname(p) for r in RUN_ROOTS for p in glob.glob(os.path.join(ROOT, r, 'run_*', 'report_data.json'))})
+    runs = sorted({os.path.dirname(p) for r in RUN_ROOTS for p in glob.glob(os.path.join(DATA_ROOT, r, 'run_*', 'report_data.json'))})
     run_res = [audit_run(r) for r in runs]
-    reports = sorted({p for r in REPORT_ROOTS for p in glob.glob(os.path.join(ROOT, r, '*.docx'))})
+    reports = sorted({p for r in REPORT_ROOTS for p in glob.glob(os.path.join(DATA_ROOT, r, '*.docx'))})
     rep_res = []
     for p in reports:
         t = docx_text(p)
@@ -145,7 +148,7 @@ def main():
     if '--no-index' not in sys.argv:
         flagged = {r['run']: r['issues'] for r in run_res if r['issues']}
         rep_flag = {r['report']: r['issues'] for r in rep_res if r['issues']}
-        for idx in glob.glob(os.path.join(ROOT, 'projects', '*', 'features', '*', 'runs', 'index.json')):
+        for idx in glob.glob(os.path.join(DATA_ROOT, 'projects', '*', 'features', '*', 'runs', 'index.json')):
             d = json.load(open(idx, encoding='utf-8'))
             changed = False
             for e in d.get('runs', []):

@@ -14,6 +14,26 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 with open(os.path.join(HERE, 'qa-paths.json'), encoding='utf-8') as _f:
     PATHS = json.load(_f)
+# DATA_ROOT: lokasi data (projects/, .secrets/, .env, run tanpa fitur). Default = root repo; selftest memakai
+# QA_DATA_ROOT sementara agar tidak pernah menulis ke repo. Kode, template, dan fixtures selalu di ROOT.
+DATA_ROOT = os.path.abspath(os.environ.get('QA_DATA_ROOT') or ROOT)
+DATA_KEYS = set(PATHS.get('data_keys', []))
+
+
+def env_file():
+    """File .env root (penunjuk profil aktif) di DATA_ROOT."""
+    return os.path.join(DATA_ROOT, '.env')
+
+
+def data_path(rel):
+    """Path tersimpan di artefak (relatif root) -> absolut; dicoba relatif ROOT lalu DATA_ROOT."""
+    if not rel or os.path.isabs(rel):
+        return rel
+    for base in (ROOT, DATA_ROOT):
+        p = os.path.join(base, rel)
+        if os.path.exists(p):
+            return p
+    return os.path.join(DATA_ROOT, rel)
 
 
 def path(*keys):
@@ -23,20 +43,20 @@ def path(*keys):
         v = v.get(k) if isinstance(v, dict) else None
     if not isinstance(v, str):
         raise KeyError('qa-paths.json tidak punya kunci ' + '.'.join(keys))
-    return os.path.join(ROOT, v)
+    return os.path.join(DATA_ROOT if keys and keys[0] in DATA_KEYS else ROOT, v)
 
 
 def active_alias():
     a = os.environ.get('QA_ACTIVE_PROFILE', '').strip()
-    if not a and os.path.isfile(os.path.join(ROOT, '.env')):
-        for line in open(os.path.join(ROOT, '.env'), encoding='utf-8'):
+    if not a and os.path.isfile(env_file()):
+        for line in open(env_file(), encoding='utf-8'):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):
                 a = line.split('=', 1)[1].strip().strip('"').strip("'")
     return a or None
 
 
 def projects_root():
-    return os.path.join(ROOT, PATHS['projects'])
+    return os.path.join(DATA_ROOT, PATHS['projects'])
 
 
 def project_dir(alias=None):
@@ -69,7 +89,7 @@ def project_path(key, alias=None, platform='web'):
 
 def secrets_file(alias=None):
     alias = alias or active_alias()
-    return os.path.join(ROOT, PATHS['secrets'], f'{alias}.env') if alias else None
+    return os.path.join(DATA_ROOT, PATHS['secrets'], f'{alias}.env') if alias else None
 
 
 def feature_from_path(file):
@@ -109,7 +129,7 @@ def find_support_file(name, feature_dir=None):
 
 
 def unassigned_runs(platform='web'):
-    return os.path.join(ROOT, PATHS['unassigned_runs']['android' if platform == 'android' else 'web'])
+    return os.path.join(DATA_ROOT, PATHS['unassigned_runs']['android' if platform == 'android' else 'web'])
 
 
 def all_feature_dirs():

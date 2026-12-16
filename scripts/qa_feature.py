@@ -19,7 +19,7 @@ def active_alias(argv):
     if '--alias' in argv:
         return argv[argv.index('--alias') + 1]
     alias = os.environ.get('QA_ACTIVE_PROFILE', '')
-    envf = os.path.join(ROOT, '.env')
+    envf = qa_paths.env_file()
     if not alias and os.path.exists(envf):
         for line in open(envf, encoding='utf-8'):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):

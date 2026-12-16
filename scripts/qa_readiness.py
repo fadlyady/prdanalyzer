@@ -65,9 +65,9 @@ def secret_note(env, k, alias):
 
 
 def profile():
-    base = parse_env(os.path.join(ROOT, '.env'))
+    base = parse_env(qa_paths.env_file())
     alias = (os.environ.get('QA_ACTIVE_PROFILE') or base.get('QA_ACTIVE_PROFILE') or '').strip()
-    sec_file = os.path.join(ROOT, '.secrets', f'{alias}.env') if alias else None
+    sec_file = qa_paths.secrets_file(alias) if alias else None
     return alias, ({**base, **parse_env(sec_file)} if sec_file else base), sec_file
 
 
