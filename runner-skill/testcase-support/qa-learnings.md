@@ -41,6 +41,7 @@ mengikuti `qa-review-learning` (Before vs After + guardrail + target skill).
 - **Target**: `prd-analyzer-business`, `generate-testcase`.
 
 ### [2026-10-19] Role batching & clean session (anti RBAC contamination)
+> **Usang (2026-12-16):** diganti keputusan D-008 di `agents/shared/DECISIONS.md` — 1 run = 1 role, sesi terisolasi per akun per run. Entri dipertahankan sebagai riwayat.
 - **Kategori**: Eksekusi multi-role.
 - **Before**: skenario role berbeda dijalankan berurutan pada sesi yang sama; tab menumpuk.
 - **After**: satu tab kerja; TC dikelompokkan per role, login sekali per batch, reset cookies/storage (web) atau data app

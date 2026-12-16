@@ -59,3 +59,4 @@ User yang menjalankan workflow adalah reviewer dan pemutus verdict (penghubung Q
 - Test case: `agents/shared/standards/testcase.md`
 - Status, verdict & evidence: `agents/shared/standards/status-verdict-evidence.md`
 - Modul API (rancangan): `agents/shared/standards/api-module-design.md`
+- Log keputusan berstatus: `agents/shared/DECISIONS.md` (setiap perubahan aturan = satu entri + perubahan di satu tempat)
