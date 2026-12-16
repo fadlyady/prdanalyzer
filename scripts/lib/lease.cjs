@@ -49,6 +49,13 @@ function parseResources(text) {
   return out;
 }
 /** Catat pemakaian untuk TC yang dijalankan. account = akun login run (dipakai bila who kosong atau = role run). */
+// waktu lokal + offset (mis. 2026-12-16T10:00:00+07:00): reset kuota (00:00 / 05:00) dihitung dalam waktu lokal.
+// toISOString() (UTC tanpa penanda) membuat run 05:00–12:00 WIB terbaca sebelum reset 05:00 -> kuota terhitung kurang.
+function localIso(d = new Date()) {
+  const off = -d.getTimezoneOffset(), a = Math.abs(off);
+  return new Date(d.getTime() + off * 60000).toISOString().slice(0, 19) + (off >= 0 ? '+' : '-') + String(Math.floor(a / 60)).padStart(2, '0') + ':' + String(a % 60).padStart(2, '0');
+}
+
 function recordUsage(featureDir, results, planTcs, { account, role, runId }) {
   if (!featureDir || !account) return 0;
   const byId = new Map((planTcs || []).map(t => [t.id, t]));
@@ -59,7 +66,7 @@ function recordUsage(featureDir, results, planTcs, { account, role, runId }) {
     for (const u of parseResources(tc.resources)) {
       const acc = !u.who || u.who.toLowerCase() === String(role || '').toLowerCase() ? account : (/^[A-Z][A-Z0-9_]*_\d+$/.test(u.who) ? u.who : null);
       if (!acc) continue; // role lain: bukan akun run ini
-      lines.push(JSON.stringify({ t: new Date().toISOString().slice(0, 19), kind: u.kind, n: u.n, account: acc, tc: r.id, run: runId || null, source: 'runner' }));
+      lines.push(JSON.stringify({ t: localIso(), kind: u.kind, n: u.n, account: acc, tc: r.id, run: runId || null, source: 'runner' }));
     }
   }
   if (!lines.length) return 0;

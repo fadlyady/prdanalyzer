@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Selftest rencana eksekusi (exec_plan.py, qa_exec_plan.py, qa_resource.py, qa_manual_results.py). Semua di folder sementara."""
 import json, os, shutil, subprocess, sys, tempfile
+from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import exec_plan as XP  # noqa: E402
@@ -125,4 +126,15 @@ try:
     r = run(S('qa_exec_plan.py'), 'build', fd); ok(r.returncode == 1 and 'TIDAK dibuat' in r.stdout, 'build menolak bila ada error check')
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
+# ledger kuota dibaca lintas fitur satu project (kuota per akun, bukan per fitur)
+_fa = os.path.join(TMP, 'projects', 'lx', 'features', 'fa'); _fb = os.path.join(TMP, 'projects', 'lx', 'features', 'fb')
+for _d, _n in ((_fa, 2), (_fb, 3)):
+    os.makedirs(os.path.join(_d, 'runs'), exist_ok=True)
+    open(os.path.join(_d, 'runs', 'resource_usage.jsonl'), 'w').write(json.dumps({'kind': 'otp', 'account': 'OWNER_1', 'n': _n, 't': datetime.now().isoformat(timespec='seconds')}) + '\n')
+_u = XP.usage_in_period(XP.read_ledger(_fa), {'otp': {'quota_per_day': 5, 'reset': '00:00'}}, datetime.now())
+ok(_u.get(('otp', 'OWNER_1')) == 5, f'pemakaian OTP fitur lain di project yang sama ikut terhitung (5 = 2 + 3; dapat {_u})')
+_now = datetime.now().astimezone(); _utc = _now.astimezone(__import__('datetime').timezone.utc)
+_u2 = XP.usage_in_period([{'kind': 'wd', 'account': 'A', 'n': 1, 't': _utc.isoformat(timespec='seconds')}], {'wd': {'reset': '00:00'}}, _now.replace(tzinfo=None))
+ok(_u2.get(('wd', 'A')) == 1 or _now.hour * 60 + _now.minute < abs(_now.utcoffset().total_seconds()) / 60, 'waktu ber-offset (UTC) dikonversi ke lokal sebelum dibandingkan dengan reset')
+
 print(f'\n{P[0]} PASS, {P[1]} FAIL'); sys.exit(1 if P[1] else 0)

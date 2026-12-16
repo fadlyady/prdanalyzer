@@ -181,22 +181,30 @@ def usage_in_period(ledger, kinds, now):
             t = datetime.fromisoformat(u['t'])
         except Exception:  # noqa: BLE001
             continue
-        if t.tzinfo:
-            t = t.replace(tzinfo=None)
+        if t.tzinfo:  # bertanda zona -> waktu lokal mesin (sama dengan `now`)
+            t = t.astimezone().replace(tzinfo=None)
         if t >= period_start(now, spec.get('reset', '00:00')):
             out[(k, u.get('account'))] = out.get((k, u.get('account')), 0) + float(u.get('n', 1))
     return out
 
 
 def read_ledger(fdir):
-    f = os.path.join(fdir, 'runs', 'resource_usage.jsonl')
+    """Pemakaian sumber daya untuk SEMUA fitur di project yang sama: kuota berlaku per akun, bukan per fitur
+    (mis. wd-otp-2fa web, wd-otp-2fa-mobile, dan salinan retrofit memakai akun & kuota yang sama). Ditulis per fitur."""
+    feats = os.path.dirname(os.path.abspath(fdir))
+    files = sorted(glob.glob(os.path.join(feats, '*', 'runs', 'resource_usage.jsonl')))
+    own = os.path.join(fdir, 'runs', 'resource_usage.jsonl')
+    if os.path.basename(feats) != 'features':  # folder di luar projects/<slug>/features -> hanya miliknya
+        files = [own] if os.path.exists(own) else []
     out = []
-    if os.path.exists(f):
+    for f in files:
         for line in open(f, encoding='utf-8'):
             try:
-                out.append(json.loads(line))
+                u = json.loads(line)
             except Exception:  # noqa: BLE001
-                pass
+                continue
+            u.setdefault('feature', os.path.basename(os.path.dirname(os.path.dirname(f))))
+            out.append(u)
     return out
 
 
