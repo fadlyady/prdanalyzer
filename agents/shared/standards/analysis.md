@@ -7,11 +7,11 @@ ke test case jenis apa pun (UI, API, DB, mobile). Diperiksa oleh `python3 script
 
 | Label | Arti | Boleh jadi dasar expected? |
 | --- | --- | --- |
-| `[PRD §x]` / `[TRD §x]` | Kutipan/turunan langsung dokumen awal | Ya |
+| `[PRD §x]` / `[TRD §x]` / `[<KODE> §x]` | Kutipan/turunan langsung dokumen awal (kode dokumen lain, mis. `PB`, `TKT`, didefinisikan di header) | Ya |
 | `[UI-LIVE <run>]` | Hasil crawl/probe build tertentu (`projects/<slug>/knowledge/...`) | Ya, untuk build itu |
 | `[UI-SHOT <file>]` | Screenshot/mockup manual bertanggal | Ya, bila tidak bertentangan dengan UI-LIVE |
 | `[API <spec#op>]` / `[DB <schema>]` | Kontrak/skema resmi di `knowledge/api|db` | Ya |
-| `[PM Q-xx]` / `[BE Q-xx]` | Jawaban pemilik tercatat | Ya |
+| `[PM Q-xx]` / `[BE Q-xx]` / `[DEV Q-xx]` | Jawaban pemilik tercatat (DEV = dari kode/implementasi) | Ya |
 | `[ASUMSI]` | Disimpulkan analis, belum dikonfirmasi | Tidak — TC turunan ditandai `Blocked by: assumption` |
 | `[PENDING Q-xx]` | Pertanyaan terbuka | Tidak — TC turunan `Blocked by: Q-xx` |
 
@@ -102,7 +102,7 @@ Kedalaman dipilih di `00-scope.md` (`qa_feature.py init <fitur> --depth lite|sta
 
 - **Pemilik**: `PM/BE` (perilaku produk & aturan bisnis) atau `DEV` (implementasi, nama elemen, kode error, kontrak teknis).
   Pertanyaan data/akun **tidak** masuk sini — dicatat di dimensi 14.
-- Status: `Open` / `Answered` / `Waived`. Saat dijawab: perbarui analisa (label `[PM Q-xx]`/`[BE Q-xx]`) dan tandai TC yang
+- Status: `Open` / `Answered` / `Waived`. Saat dijawab: perbarui analisa (label `[PM Q-xx]`/`[BE Q-xx]`/`[DEV Q-xx]`) dan tandai TC yang
   `Covers` Q itu `needs-update`.
 
 ## 7. Header versi (wajib di awal `01-analysis.md`)

@@ -33,7 +33,7 @@ kata kunci di `mcp/browser-qa/src/policy.js › CATEGORY_KEYWORDS` (urutan = kat
 | `create` | mode `full`/`full_external`/`ask` | data baru memakai `{{TAG}}` (prefiks `QAAUTO`) |
 | `update`, `delete` | data ber-TAG, atau record yang disebut plan & terlihat di layar, atau persetujuan eksplisit "data tanpa TAG" | sebut nama data persis di langkah |
 | `state_change` | seperti update | sebut datanya |
-| `external` | mode `full_external` + penerima di layar cocok dengan `QA_TEST_RECIPIENT_ALLOWLIST`/`QA_TEST_RECIPIENTS` di `.secrets` | penerima ditulis `{{secret:QA_TEST_RECIPIENTS#n.phone}}`; isi `Integrasi` |
+| `external` | mode `full_external` + penerima di layar cocok dengan `QA_TEST_RECIPIENT_ALLOWLIST`/`QA_TEST_RECIPIENTS` di `.secrets` | hanya untuk pesan ke orang; penerima ditulis `{{secret:QA_TEST_RECIPIENTS#n.phone}}`; isi `Integrasi`. Submit ke sistem luar tanpa penerima orang (template ke Meta, webhook) = `create` + `Integrasi` |
 | `financial` | dicentang di dialog persetujuan plan, atau `QA_FINANCIAL_SANDBOX=true` | catat di risiko efek samping; `Resources` bila ada kuota |
 | `session_end` | hanya bila langkah memang logout (dideklarasikan eksplisit) | — |
 | `navigation` | tombol berlabel kata kunci mutasi yang hanya membuka form (mis. "Tambah") — boleh diturunkan **di plan** | — |

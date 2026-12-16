@@ -67,7 +67,7 @@ Profil masukan menentukan fokus:
    konflik grounding) menjadi pertanyaan yang dikelompokkan per **Pemilik**:
    - `PM/BE` — perilaku produk & aturan bisnis;
    - `DEV` — implementasi, nama elemen, kode error, kontrak teknis.
-   Tampilkan sekaligus, beri tahu dampak tiap pertanyaan. Dijawab → kunci di analisa dengan `[PM Q-xx]`/`[BE Q-xx]`.
+   Tampilkan sekaligus, beri tahu dampak tiap pertanyaan. Dijawab → kunci di analisa dengan `[PM Q-xx]`/`[BE Q-xx]`/`[DEV Q-xx]`.
    Ditunda → `01-questions.md` (format §6 standar) dan klaimnya `[PENDING Q-xx]`. Tidak ada nilai default yang menyerupai fakta.
    Bila user tidak ada: semua menjadi `PENDING`, lanjut.
 6. **Tulis artefak.** `01-analysis.md` dengan header versi (termasuk kedalaman) dan struktur §8 standar; `01-questions.md`.
@@ -81,7 +81,7 @@ Profil masukan menentukan fokus:
 ## Aturan inti
 
 - **Setiap aturan, angka, alur, nama menu/field berlabel sumber** (`[PRD §x]`, `[TRD §x]`, `[UI-LIVE <run>]`,
-  `[UI-SHOT <file>]`, `[API <spec#op>]`, `[DB <schema>]`, `[PM Q-xx]`, `[ASUMSI]`, `[PENDING Q-xx]`).
+  `[UI-SHOT <file>]`, `[API <spec#op>]`, `[DB <schema>]`, `[PM|BE|DEV Q-xx]`, `[ASUMSI]`, `[PENDING Q-xx]`).
 - **Tidak mengarang** path endpoint, skema, hierarki menu, kode error, batas, atau rumus. Tanpa sumber → narasi fungsional
   (`[Service/Contract] …`, `[Nama Modul - Role]`) dengan label `[ASUMSI]`/`[PENDING]`.
 - **Prioritas hanya dari `standards/analysis.md` §4.2.** Jangan menyamaratakan Likelihood; pilar Financial/Compliance/keamanan

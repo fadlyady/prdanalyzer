@@ -60,6 +60,7 @@ try:
     setup(GOOD.split('## 12.')[0], depth='Lite'); r = run(); ok(r.returncode == 0, 'Lite: tanpa checklist hanya peringatan')
     setup(GOOD.replace('Saldo terpotong ganda → komplain → kerugian', 'Saldo terpotong ganda'), depth='Full'); r = run()
     ok('rantai konsekuensi' in r.stdout, 'Full: risiko tanpa rantai konsekuensi diberi peringatan')
+    setup(GOOD.replace('| [PRD §4.3] |', '| `[DEV Q-02]` |')); r = run(); ok('AC-02: tanpa label sumber' not in r.stdout, 'label [DEV Q-xx] dikenali')
     r = run('--depth', 'full', '--json'); ok('"depth": "full"' in r.stdout, '--depth menimpa scope; --json')
 finally:
     shutil.rmtree(TMP, ignore_errors=True)

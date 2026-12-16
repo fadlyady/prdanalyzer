@@ -336,7 +336,7 @@ def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, inform
 
     os.makedirs(os.path.dirname(os.path.abspath(pdf_path)), exist_ok=True)
     doc.build(story)
-    print(f"Successfully converted MD to PDF with calculations: {pdf_path}")
+    print(f"Successfully converted MD to PDF{' with calculations' if calc else ' (tanpa perhitungan)'}: {pdf_path}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Convert Markdown QA Analysis to Standard PDF with Calculations")

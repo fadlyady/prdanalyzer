@@ -40,9 +40,13 @@ def classify(text, kw):
     return None, None
 
 
+CLICK_RX = re.compile(r'\b(?:klik|tekan|tap|pilih tombol)\s+(?:tombol\s+|ikon\s+|menu\s+)?(?:"([^"]{1,40})"|“([^”]{1,40})”)', re.I)
+NAV_RX = re.compile(r'^\s*(buka|lihat|amati)\b', re.I)
+
+
 def quoted_targets(step):
-    """Teks tombol/elemen yang dikutip di langkah ("Simpan", 'Kirim') — itulah yang dibaca engine."""
-    return re.findall(r'"([^"]{1,40})"|“([^”]{1,40})”', step)
+    """Teks elemen yang DIKLIK ('Klik tombol "Simpan"') — itulah yang diklasifikasi engine; judul menu & nilai data diabaikan."""
+    return CLICK_RX.findall(step)
 
 
 def check(md_path):
@@ -79,7 +83,10 @@ def check(md_path):
             label = lab.group(1).lower() if lab else None
             targets = ' '.join(a or b2 for a, b2 in quoted_targets(s))
             eng, word = classify(targets, kw) if targets else (None, None)
-            if eng and not label and not re.search(r'\b(buka|lihat|pilih tab|menu)\b', s, re.I):
+            nav = bool(NAV_RX.search(s))  # langkah navigasi ("Buka menu …"): di plan dideklarasikan sebagai navigation
+            if nav:
+                eng = None
+            if eng and not label:
                 warns.append(f'{tid} langkah {i}: tombol "{word}" diklasifikasi engine sebagai {eng} tetapi tanpa [MUTATION:…].')
             if eng and label and label in RISK and RISK.index(eng) < RISK.index(label):
                 warns.append(f'{tid} langkah {i}: label {label} lebih ringan dari klasifikasi engine {eng} ("{word}").')
@@ -92,7 +99,7 @@ def check(md_path):
         if ext:
             txt = ' '.join([t.get('test_data') or ''] + (t.get('steps') or []) + (t.get('precondition') or []))
             if not re.search(r'\{\{\s*secret:', txt):
-                warns.append(f'{tid}: langkah external tanpa penerima {{{{secret:…}}}} — pastikan nomor/penerima yang tampil di layar terdaftar di QA_TEST_RECIPIENTS (engine memverifikasinya).')
+                warns.append(f'{tid}: langkah external tanpa penerima {{{{secret:…}}}} — engine memblokir external bila penerima di layar tidak ada di QA_TEST_RECIPIENTS. Bila langkahnya mengirim ke sistem luar tanpa penerima orang (mis. template ke Meta), pakai [MUTATION:create] + field Integrasi.')
             if str(t.get('integrasi', '')).strip() in ('', '—', '-'):
                 warns.append(f'{tid}: langkah external tetapi field Integrasi kosong.')
         if manual and str(t.get('mode', '')).strip().lower() == 'auto':

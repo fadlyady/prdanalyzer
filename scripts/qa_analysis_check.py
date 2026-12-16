@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 import qa_paths  # noqa: E402
 
-SRC = re.compile(r'\[(?:PRD|TRD|TRD-R|UI-LIVE|UI-SHOT|API|DB|PM|BE|ASUMSI|PENDING|Q-|D-)[^\]]*\]|\[[A-Z][A-Z0-9-]* §[^\]]+\]|`\[[^`]*\]`', re.I)
+SRC = re.compile(r'\[(?:PRD|TRD|TRD-R|UI-LIVE|UI-SHOT|API|DB|PM|BE|DEV|ASUMSI|PENDING|Q-|D-)[^\]]*\]|\[[A-Z][A-Z0-9-]* §[^\]]+\]|`\[[^`]*\]`', re.I)
 LAYER = re.compile(r'\[(?:UI|API|DB|LOG|NETWORK|EMAIL|WA|WH|WEBHOOK|EVENT)(?:[/ ][^\]]*)?\]', re.I)
 D5 = {('high', 'low'): 'medium', ('high', 'medium'): 'high', ('high', 'high'): 'critical',
       ('medium', 'low'): 'low', ('medium', 'medium'): 'medium', ('medium', 'high'): 'high',

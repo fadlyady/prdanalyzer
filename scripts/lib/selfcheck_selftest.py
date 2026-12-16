@@ -24,7 +24,8 @@ try:
           + tc(6, '  1. Klik "Bayar". [MUTATION:financial]', extra='- **Depends on**: WEB-X-POS-099\n')
           + tc(7, '  1. Baca kode OTP dari WhatsApp lalu masukkan.', extra='- **Mode**: auto\n')
           + tc(8, '  1. Klik "Lanjut".', extra='- **Blocked by**: Q-03 (menunggu desain)\n')
-          + tc(9, '  1. Klik "Lanjut".', extra='- **Blocked by**: Q-03 (binding layer DB/LOG saja)\n'))
+          + tc(9, '  1. Klik "Lanjut".', extra='- **Blocked by**: Q-03 (binding layer DB/LOG saja)\n')
+          + tc(10, '  1. Buka menu sidebar "Kirim broadcast".\n  2. Isi nama dengan "Promo baru".'))
     tcf = os.path.join(fd, '02-testcases.md'); open(tcf, 'w').write(md)
     env = {**os.environ, 'QA_DATA_ROOT': TMP}
     r = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_tc_selfcheck.py'), tcf], capture_output=True, text=True, env=env)
@@ -38,6 +39,7 @@ try:
     ok('WEB-X-POS-007: ada langkah manual' in o, 'langkah manual dengan Mode auto')
     ok('WEB-X-POS-008: Blocked by' in o and 'WEB-X-POS-009: Blocked by' not in o, 'Blocked by tak dikenali parser vs format binding layer')
     ok('role "owner" adalah awalan role lain' in o, 'alias role awalan tanpa platform_accounts')
+    ok('WEB-X-POS-010' not in o, 'judul menu pada langkah Buka & nilai data berkutip tidak dianggap tombol')
     kw = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'qa_tc_selfcheck.py'), '--keywords'], capture_output=True, text=True).stdout
     ok(kw.startswith('financial') and 'external' in kw and 'kirim' in kw, 'kata kunci dibaca dari policy.js (satu sumber)')
     # env check: nilai rahasia tidak pernah muncul

@@ -313,7 +313,7 @@ def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, info
 
     os.makedirs(os.path.dirname(os.path.abspath(docx_path)), exist_ok=True)
     doc.save(docx_path)
-    print(f"Successfully converted MD to DOCX with calculations: {docx_path}")
+    print(f"Successfully converted MD to DOCX{' with calculations' if calc else ' (tanpa perhitungan)'}: {docx_path}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Convert Markdown QA Analysis to Standard DOCX with Calculations")
