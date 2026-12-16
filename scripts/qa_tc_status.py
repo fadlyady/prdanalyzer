@@ -76,7 +76,7 @@ def main(a):
         print('--platform harus web atau android'); return 1
     sp = a[a.index('--summary') + 1] if '--summary' in a else None
     if not sp:
-        cands = sorted(glob.glob(os.path.join(fdir, 'reports', 'feature_summary_*.json')))
+        cands = sorted(glob.glob(os.path.join(fdir, 'reports', '*feature_summary_*.json')), key=lambda c: re.search(r'feature_summary_(\d{8}_\d{6})', c).group(1) if re.search(r'feature_summary_(\d{8}_\d{6})', c) else '')
         cands = [c for c in cands if not c.endswith('_report_data.json')]
         if not cands:
             print('Belum ada reports/feature_summary_*.json — jalankan dulu: python3 scripts/qa_feature_summary.py ' + os.path.relpath(fdir, ROOT)); return 1
@@ -91,7 +91,8 @@ def main(a):
     jp = os.path.join(fdir, 'reports', 'tc_status.json')
     json.dump({'feature': os.path.basename(fdir), 'platform': platform, 'updated_at': when, 'source': os.path.relpath(sp, ROOT), 'tc': st},
               open(jp, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
-    tcf = os.path.join(fdir, '02-testcases.md'); s = open(tcf, encoding='utf-8').read()
+    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
+    tcf = qa_paths.artifact(fdir, 'testcases_md'); s = open(tcf, encoding='utf-8').read()
     sec = md_section(st, sp, when)
     if START.split(' (')[0] in s:
         s = re.sub(re.escape(START.split(' (')[0]) + r'.*?' + re.escape(END), lambda _: sec, s, count=1, flags=re.S)

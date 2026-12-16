@@ -156,7 +156,7 @@ def cmd_tc(args):
     bad = {k: v for k, v in items.items() if v['status'] != 'Tersedia'}
     ready_ids = {t['id'] for t in tcs if (t.get('status') or '').strip().lower() in ('ready', 'siap')}
     impacted = sorted({t for v in bad.values() for t in v['tcs'] if t in ready_ids})
-    feat_dir = os.path.dirname(src); out = os.path.join(feat_dir, '01-data-requirements.md')
+    feat_dir = os.path.dirname(src); out = qa_paths.artifact(feat_dir, 'data_req')
     order = {'Kurang': 0, 'Di-skip': 1, 'Tersedia': 2}
     rows = [[k, v['kind'], v['status'], ', '.join(sorted(v['tcs'])[:6]) + (f' (+{len(v["tcs"]) - 6})' if len(v['tcs']) > 6 else ''), v['note']]
             for k, v in sorted(items.items(), key=lambda kv: (order[kv[1]['status']], kv[0]))]
@@ -264,7 +264,7 @@ def cmd_run(args):
         rows.append(['Registry selector', 'Peringatan', str(e)[:80]])
     rows.append([f'Target belum terbukti guard (perlu probe)', 'Info' if not probe else 'Perlu probe', f'{len(probe)} langkah'])
     feat_dir = os.path.dirname(os.path.dirname(plan_p)) if os.path.basename(os.path.dirname(plan_p)) == 'plans' else os.path.dirname(plan_p)
-    out = os.path.join(feat_dir, '02-readiness.md')
+    out = qa_paths.artifact(feat_dir, 'readiness')
     kurang = [r for r in rows if r[1] == 'Kurang']
     md = [f'# Readiness eksekusi — {plan.get("feature")} ({plan.get("platform") or "web"}, role {plan.get("role")})', '',
           f'> Dibuat `scripts/qa_readiness.py run` {datetime.now():%Y-%m-%d %H:%M} untuk `{os.path.relpath(plan_p, ROOT)}` (profil {alias}). Hanya nama key .secrets yang dicek.', '',

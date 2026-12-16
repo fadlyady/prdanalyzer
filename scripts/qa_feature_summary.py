@@ -103,7 +103,7 @@ def main():
     if len(sys.argv) < 2:
         print(__doc__); sys.exit(1)
     fdir = feature_dir(sys.argv[1]); feature = os.path.basename(fdir)
-    tcf = os.path.join(fdir, '02-testcases.md')
+    tcf = _qp().artifact(fdir, 'testcases_md')
     tcs = parse(open(tcf, encoding='utf-8').read()) if os.path.exists(tcf) else []
     results, runs_used = run_results(fdir)
     rows, verdict_in, contributing = [], [], set()
@@ -143,7 +143,7 @@ def main():
     rep_dir = os.path.join(fdir, 'reports'); os.makedirs(rep_dir, exist_ok=True)
     summary = {'feature': feature, 'generated_at': datetime.now().isoformat(timespec='seconds'), 'verdict': V, 'reviewed': reviewed,
                'runs': [r for r in runs_used if r['run_id'] in contributing], 'testcases': rows, 'results_without_tc': orphans}
-    jpath = os.path.join(rep_dir, f'feature_summary_{ts}.json')
+    jpath = os.path.join(rep_dir, _qp().prefixed(fdir, f'feature_summary_{ts}.json'))
     json.dump(summary, open(jpath, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     md = [f'# Ringkasan fitur {feature} ({summary["generated_at"]})', '',
           f'**Verdict:** {"" if reviewed else "[DRAFT — belum semua run direview] "}{V["verdict"]} — {verdict_summary(V)}', '',

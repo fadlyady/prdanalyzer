@@ -77,6 +77,34 @@ def project_dir(alias=None):
     return os.path.join(base, alias)
 
 
+def file_prefix(feature_dir):
+    """Prefiks nama artefak: project.yaml › file_prefix, kosong = slug folder project (D-028)."""
+    pd = os.path.dirname(os.path.dirname(os.path.abspath(feature_dir)))
+    for f in PATHS['project_files']:
+        pf = os.path.join(pd, f)
+        if os.path.isfile(pf):
+            m = re.search(r'^file_prefix:\s*["\']?([A-Za-z0-9_.-]*)', open(pf, encoding='utf-8').read(), re.M)
+            if m and m.group(1):
+                return m.group(1)
+    return os.path.basename(pd)
+
+
+def prefixed(feature_dir, name):
+    """Nama file berprefiks untuk folder fitur: <prefix>_<fitur>_<name>."""
+    fd = os.path.abspath(feature_dir)
+    return PATHS['artifact_pattern'].format(prefix=file_prefix(fd), feature=os.path.basename(fd), name=name)
+
+
+def artifact(feature_dir, key):
+    """Path artefak fitur (kunci qa-paths.json › artifacts). Yang sudah ada dipakai (nama baru, lalu nama dasar lama);
+    bila belum ada keduanya -> nama baru berprefiks."""
+    fd = os.path.abspath(feature_dir); base = PATHS['artifacts'][key]
+    new, old = os.path.join(fd, prefixed(fd, base)), os.path.join(fd, base)
+    if os.path.exists(new) or not os.path.exists(old):
+        return new
+    return old
+
+
 def features_dir(alias=None):
     p = project_dir(alias)
     return os.path.join(p, PATHS['features']) if p else None

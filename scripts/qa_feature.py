@@ -4,7 +4,9 @@ qa_feature — titik masuk M0 Intake: tahu profil aktif & folder kerja fitur (Po
 
   python3 scripts/qa_feature.py where                 # profil aktif, lokasi profil, rahasia, work
   python3 scripts/qa_feature.py list                  # fitur yang terdaftar di profil aktif
-  python3 scripts/qa_feature.py init <nama-fitur>     # buat projects/<slug>/features/<fitur>/ + 00-scope.md + runs/index.json
+  python3 scripts/qa_feature.py init <nama-fitur>     # buat projects/<slug>/features/<fitur>/ + <prefix>_<fitur>_00-scope.md + runs/index.json
+  python3 scripts/qa_feature.py rename-artifacts <fitur> [--apply] [--undo <manifest>]
+        # ubah nama artefak lama (00-scope.md ...) -> <prefix>_<fitur>_<nama> (D-028). Tanpa --apply = dry-run.
 Opsi: --alias <ALIAS> untuk profil selain QA_ACTIVE_PROFILE.
 Nama fitur dinormalisasi menjadi slug (huruf kecil, tanda hubung) dan tidak boleh memuat nama aplikasi.
 """
@@ -35,6 +37,62 @@ def runner_name():
     except Exception:
         return 'QA'
 
+def rename_artifacts(argv, work):
+    """Migrasi nama artefak lama -> berprefiks. Dry-run default; --apply menulis manifest di .backup/ untuk --undo."""
+    import shutil
+    from datetime import datetime
+    if '--undo' in argv:
+        man = argv[argv.index('--undo') + 1]
+        rows = [l.rstrip('\n').split('\t') for l in open(man, encoding='utf-8')][1:]
+        for kind, a, b in reversed(rows):
+            if kind == 'mv' and os.path.exists(b) and not os.path.exists(a):
+                os.rename(b, a); print('kembali', os.path.relpath(a, ROOT))
+            elif kind == 'edit' and os.path.exists(b):
+                shutil.copy2(b, a); print('pulihkan', os.path.relpath(a, ROOT))
+        return 0
+    if len(argv) < 2 or argv[1].startswith('--'):
+        print('Usage: qa_feature.py rename-artifacts <fitur> [--apply] | --undo <manifest>'); return 1
+    fd = argv[1] if os.path.isdir(argv[1]) else os.path.join(work or '', argv[1])
+    fd = os.path.abspath(fd)
+    if not os.path.isdir(fd):
+        print('Fitur tidak ditemukan:', fd); return 1
+    moves = []
+    for key, base in qa_paths.PATHS['artifacts'].items():
+        old, new = os.path.join(fd, base), os.path.join(fd, qa_paths.prefixed(fd, base))
+        if os.path.exists(old) and not os.path.exists(new):
+            moves.append((old, new))
+    apply = '--apply' in argv
+    rel = lambda p: os.path.relpath(p, qa_paths.DATA_ROOT)
+    for a, b in moves:
+        print(('mv ' if apply else '(dry-run) ') + f'{rel(a)}  ->  {os.path.basename(b)}')
+    # file yang memuat path lama (index run, plan, scope) -> path baru; plan berubah = persetujuan perlu diulang
+    refs = [os.path.join(fd, 'runs', 'index.json')] + sorted(os.path.join(fd, 'plans', f) for f in os.listdir(os.path.join(fd, 'plans'))
+                                                             if f.endswith('.json') and not f.endswith(('.approval.json', '.approved.json'))) if os.path.isdir(os.path.join(fd, 'plans')) else [os.path.join(fd, 'runs', 'index.json')]
+    edits = []
+    for f in refs:
+        if not os.path.isfile(f):
+            continue
+        s = open(f, encoding='utf-8').read(); s2 = s
+        for a, b in moves:
+            s2 = s2.replace(rel(a), rel(b))
+        if s2 != s:
+            edits.append((f, s2)); print(('ubah ' if apply else '(dry-run) ubah ') + rel(f) + (' — plan berubah: setujui ulang' if '/plans/' in f else ''))
+    if not moves:
+        print('Tidak ada artefak bernama lama.'); return 0
+    if not apply:
+        print(f'{len(moves)} file akan diganti nama, {len(edits)} file rujukan diperbarui. Jalankan dengan --apply.'); return 0
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S'); bdir = os.path.join(qa_paths.DATA_ROOT, '.backup', f'rename-{os.path.basename(fd)}-{ts}')
+    os.makedirs(bdir, exist_ok=True); man = os.path.join(bdir, 'manifest.tsv'); rows = []
+    for f, s2 in edits:
+        bk = os.path.join(bdir, os.path.basename(os.path.dirname(f)) + '__' + os.path.basename(f)); shutil.copy2(f, bk)
+        open(f, 'w', encoding='utf-8').write(s2); rows.append(('edit', f, bk))
+    for a, b in moves:
+        os.rename(a, b); rows.append(('mv', a, b))
+    with open(man, 'w', encoding='utf-8') as m:
+        m.write('jenis\tlama\tbaru_atau_cadangan\n'); m.writelines(f'{k}\t{a}\t{b}\n' for k, a, b in rows)
+    print(f'Selesai. Batalkan dengan: python3 scripts/qa_feature.py rename-artifacts --undo {os.path.relpath(man, ROOT)}'); return 0
+
+
 def main(argv):
     cmd = argv[0] if argv else 'where'
     alias = active_alias(argv)
@@ -48,7 +106,8 @@ def main(argv):
     if cmd == 'list':
         feats = sorted(d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d)) and not d.startswith(('_', '.'))) if os.path.isdir(work) else []  # _audit dll. bukan fitur
         for f in feats:
-            print(f'{f}\t' + ' '.join(x for x in ('00-scope.md', '01-analysis.md', '02-testcases.md', '03-plan.md') if os.path.exists(os.path.join(work, f, x))))
+            fd = os.path.join(work, f)
+            print(f'{f}\t' + ' '.join(os.path.basename(qa_paths.artifact(fd, k)) for k in ('scope', 'analysis', 'testcases_md', 'exec_plan_md') if os.path.exists(qa_paths.artifact(fd, k))))
         return 0
     if cmd == 'init':
         if len(argv) < 2 or argv[1].startswith('--'):
@@ -56,7 +115,7 @@ def main(argv):
         f = slug(argv[1]); d = os.path.join(work, f)
         for sub in ('00-source', 'runs', 'reports', 'plans', os.path.join('test-data', 'files')):
             os.makedirs(os.path.join(d, sub), exist_ok=True)
-        scope = os.path.join(d, '00-scope.md')
+        scope = qa_paths.artifact(d, 'scope')
         if not os.path.exists(scope):
             tpl = open(os.path.join(qa_paths.path('feature_template'), '00-scope.md'), encoding='utf-8').read()
             tpl = tpl.replace('{{feature}}', f).replace('{{alias}}', alias).replace('{{date}}', date.today().isoformat()).replace('{{runner}}', runner_name())
@@ -69,6 +128,8 @@ def main(argv):
         if not os.path.exists(idx):
             json.dump({'alias': alias, 'feature': f, 'runs': []}, open(idx, 'w'), indent=2)
         print(f'Fitur siap: {os.path.relpath(d, ROOT)} (run & laporan baru otomatis masuk ke sini)'); return 0
+    if cmd == 'rename-artifacts':
+        return rename_artifacts(argv, work)
     print(__doc__); return 1
 
 if __name__ == '__main__':

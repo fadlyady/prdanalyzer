@@ -94,6 +94,29 @@ function findSupportFile(root, featureDir, name) {
   return null;
 }
 
+/** Prefiks artefak: project.yaml › file_prefix, kosong = slug folder project (D-028). */
+function filePrefix(featureDir) {
+  const pd = path.dirname(path.dirname(path.resolve(featureDir)));
+  for (const f of PATHS.project_files) {
+    const pf = path.join(pd, f);
+    if (!fs.existsSync(pf)) continue;
+    const m = /^file_prefix:\s*["']?([A-Za-z0-9_.-]*)/m.exec(fs.readFileSync(pf, 'utf-8'));
+    if (m && m[1]) return m[1];
+  }
+  return path.basename(pd);
+}
+/** Nama file berprefiks untuk folder fitur: <prefix>_<fitur>_<name>. */
+function prefixedName(featureDir, name) {
+  const fd = path.resolve(featureDir);
+  return PATHS.artifact_pattern.replace('{prefix}', filePrefix(fd)).replace('{feature}', path.basename(fd)).replace('{name}', name);
+}
+/** Path artefak fitur (kunci PATHS.artifacts): yang ada dipakai (baru, lalu lama); belum ada -> nama baru. */
+function artifactPath(featureDir, key) {
+  const fd = path.resolve(featureDir); const base = PATHS.artifacts[key];
+  const nu = path.join(fd, prefixedName(fd, base)); const old = path.join(fd, base);
+  return (fs.existsSync(nu) || !fs.existsSync(old)) ? nu : old;
+}
+
 /** Folder fitur aktif (QA_WORK_FEATURE) bila terdaftar, selain itu null. */
 function activeFeatureDir(root) {
   const ap = activeProfile(root); const f = process.env.QA_WORK_FEATURE;
@@ -217,4 +240,4 @@ function latestPassed(root, loc, tcId) {
   return list.find(x => /^PASSED/.test(String(x.status || ''))) || null;
 }
 
-module.exports = { PATHS, dataRoot, projectDirFor, qaPath, unassignedRunsDir, projectPath, supportDirs, findSupportFile, activeFeatureDir, parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };
+module.exports = { PATHS, dataRoot, filePrefix, prefixedName, artifactPath, projectDirFor, qaPath, unassignedRunsDir, projectPath, supportDirs, findSupportFile, activeFeatureDir, parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };

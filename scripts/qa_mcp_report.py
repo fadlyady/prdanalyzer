@@ -9,13 +9,14 @@ Verdict dihitung modul tunggal scripts/lib/verdict.py. Ada PLAN_VIOLATION / muta
 rusak (actions.jsonl, mutation_ledger.jsonl) -> run INVALID: verdict tidak boleh GO/CONDITIONAL GO sebelum direview
 (menjadi INSUFFICIENT DATA dengan alasan). Audit: approval.json, data_inventory.json (data dibuat/diubah/dihapus/terkirim + teardown).
 """
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict, verdict_summary  # noqa: E402
 
+sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
 GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 
 
@@ -139,7 +140,8 @@ def main():
     parent = os.path.dirname(run)
     rep_dir = os.path.join(os.path.dirname(parent), 'reports') if os.path.basename(parent) == 'runs' else run
     os.makedirs(rep_dir, exist_ok=True)
-    out = os.path.join(rep_dir, f'Report_{os.path.basename(run)}.docx')
+    rname = 'Report_' + re.sub(r'^run_', '', os.path.basename(run)) + '.docx'
+    out = os.path.join(rep_dir, qa_paths.prefixed(os.path.dirname(rep_dir), rname) if os.path.basename(parent) == 'runs' else rname)
     subprocess.run([sys.executable, GEN, out_json, out], check=True, stdout=subprocess.DEVNULL)
     print(f"{rec} | run {'INVALID' if invalid else 'VALID'} | {counts['total']} TC | log audit {'RUSAK: ' + ', '.join(broken) if broken else 'utuh'}"
           f" | data {len(inv.get('items', []))} (teardown tertunda {len(pending_teardown)}) | laporan: {os.path.relpath(out, ROOT)}")

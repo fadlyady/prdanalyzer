@@ -372,7 +372,7 @@ report.triage = TRI.counts; if (ONLY) report.only = [...ONLY];
 fs.writeFileSync(path.join(dir, 'report_data.json'), JSON.stringify(report, null, 2));
 const ts = path.basename(dir).match(/\d{8}_\d{6}$/)?.[0] || Date.now();
 fs.mkdirSync(LOC.reportsDir, { recursive: true });
-const docx = path.join(LOC.reportsDir, `Report_${plan.feature}_${ts}.docx`);
+const docx = path.join(LOC.reportsDir, LOC.featureDir ? QA.prefixedName(LOC.featureDir, `Report_${ts}.docx`) : `Report_${plan.feature}_${ts}.docx`);
 try { execFileSync('python3', [path.join(ROOT, 'agents/skills/browser-qa-execution/scripts/generate_docx_report.py'), path.join(dir, 'report_data.json'), docx], { stdio: 'ignore' }); log(`\nLaporan: ${path.relative(ROOT, docx)}`); }
 catch { log('\nDOCX belum dibuat (python-docx tidak tersedia?). report_data.json tersimpan; laporan bisa dibuat ulang.'); }
 // ---- perbarui UI knowledge per app (hanya package app yang diuji; picker OS ke runner-skill/mobile-execution/system-knowledge/) ----

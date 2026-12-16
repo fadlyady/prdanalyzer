@@ -151,7 +151,13 @@ def convert_to_markdown(source_file, output_md_path=None, sheet=None):
     if not rows:
         raise ValueError('Tidak ada baris test case di Excel.')
     if not output_md_path:
-        output_md_path = os.path.join(os.path.dirname(os.path.abspath(source_file)), '02-testcases.md')
+        _d = os.path.dirname(os.path.abspath(source_file))
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'scripts', 'lib'))
+            import qa_paths  # noqa: E402
+            output_md_path = qa_paths.artifact(_d, 'testcases_md') if qa_paths.feature_from_path(source_file) else os.path.join(_d, '02-testcases.md')
+        except Exception:
+            output_md_path = os.path.join(_d, '02-testcases.md')
         if os.path.exists(output_md_path):
             output_md_path = os.path.splitext(os.path.abspath(source_file))[0] + '.md'
     md, incomplete = to_markdown(rows, os.path.basename(source_file))

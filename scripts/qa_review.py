@@ -14,6 +14,7 @@ review.json (di folder run):
 - decision = null -> verdict hasil hitung modul. Override wajib decision_reason; keduanya tampil di laporan.
 """
 import json
+import re
 import os
 import subprocess
 import sys
@@ -24,6 +25,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict, verdict_summary  # noqa: E402
 
+sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
 GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 
 
@@ -115,7 +117,8 @@ def main():
     parent = os.path.dirname(run)
     rep_dir = os.path.join(os.path.dirname(parent), 'reports') if os.path.basename(parent) == 'runs' else run
     os.makedirs(rep_dir, exist_ok=True)
-    out = os.path.join(rep_dir, f"Report_{os.path.basename(run)}_REVIEWED.docx")
+    rname = 'Report_' + re.sub(r'^run_', '', os.path.basename(run)) + '_REVIEWED.docx'
+    out = os.path.join(rep_dir, qa_paths.prefixed(os.path.dirname(rep_dir), rname) if os.path.basename(parent) == 'runs' else rname)
     subprocess.run([sys.executable, GEN, rd, out], check=True, stdout=subprocess.DEVNULL)
     print(f'{len(applied)} koreksi diterapkan. Laporan: {os.path.relpath(out, ROOT)}')
 

@@ -34,6 +34,19 @@
     "reports": "reports",
     "plans": "plans"
   },
+  "_doc_artifacts": "Nama dasar artefak fitur (standards/artifacts.md). Nama file = artifact_pattern; membaca nama dasar lama tetap didukung. Pakai qa_paths.artifact(feature_dir, kunci).",
+  "artifacts": {
+    "scope": "00-scope.md",
+    "analysis": "01-analysis.md",
+    "questions": "01-questions.md",
+    "data_req": "01-data-requirements.md",
+    "testcases_md": "02-testcases.md",
+    "testcases_xlsx": "02-testcases.xlsx",
+    "readiness": "02-readiness.md",
+    "exec_plan_md": "03-execution-plan.md",
+    "exec_plan_xlsx": "03-execution-plan.xlsx"
+  },
+  "artifact_pattern": "{prefix}_{feature}_{name}",
   "fixtures": "runner-skill/testcase-support/fixtures",
   "unassigned_runs": {
     "web": "runner-skill/browser-execution/_unassigned-runs",

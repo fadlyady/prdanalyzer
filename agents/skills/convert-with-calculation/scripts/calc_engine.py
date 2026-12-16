@@ -209,7 +209,10 @@ def compute_metrics(md, md_path=None, tc_path=None, results_path=None):
         k['acs'] = sorted(set(k['acs']) | {a for a, rs in ac_risk.items() if k['id'] in rs})
 
     if not tc_path and md_path:
-        cand = os.path.join(os.path.dirname(os.path.abspath(md_path)), '02-testcases.md')
+        import glob as _g
+        _d = os.path.dirname(os.path.abspath(md_path))
+        _c = sorted(_g.glob(os.path.join(_d, '*02-testcases.md')))  # nama berprefiks (D-028) atau nama lama
+        cand = _c[0] if _c else os.path.join(_d, '02-testcases.md')
         tc_path = cand if os.path.isfile(cand) and os.path.abspath(cand) != os.path.abspath(md_path) else None
     tcs = None
     if tc_path and os.path.isfile(tc_path):

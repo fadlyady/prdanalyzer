@@ -1,6 +1,7 @@
 # Project (satu per produk) — TANPA rahasia. Nilai sensitif hanya rujukan "secret:<KEY>" ke .secrets/<alias>.env
 alias: APP_X                      # ganti dengan alias folder ini
 slug: <nama-folder-project>      # = nama folder projects/<slug>/ (boleh nama produk; folder ini lokal & di-gitignore)
+file_prefix:            # prefiks nama artefak (<prefix>_<fitur>_<artefak>); kosong = slug folder project (D-028)
 display_name: <Nama Produk>
 detect_keywords: []              # istilah di PRD/TRD untuk deteksi project otomatis (M0); tetap dikonfirmasi user
 category: <kategori-umum>         # mis. chat-crm, e-commerce, payment (bukan nama produk)
