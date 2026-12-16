@@ -34,7 +34,7 @@ dokumen ini atau standar di `agents/shared/standards/`, dokumen ini yang berlaku
 | M4d Database | Opsional | `runs/` — skill `database-qa-validation` |
 | M5 Review & triage | Wajib bila ada eksekusi | koreksi status, `failure_category`, defect |
 | M6 Laporan & verdict | Wajib bila ada eksekusi | `reports/` |
-| M7 Dokumen formal | Opsional | `.docx`/`.pdf` — `convert-document` / `convert-with-calculation` |
+| M7 Dokumen formal | Opsional | `.docx`/`.pdf` — `convert-with-calculation` (`--no-calc` = konversi saja) |
 | M8 Learning | Opsional, dipicu review/defect | `qa-review-learning` |
 
 ## 3. Project (profil aplikasi) & rahasia

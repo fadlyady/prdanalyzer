@@ -35,7 +35,7 @@ Skill ini digunakan untuk menjalankan **Mekanisme Continuous Learning, Retrospec
 - **Target Skills yang Dikalibrasi**:
   - SOP Analisis PRD Bisnis: `agents/skills/prd-analyzer-business/SKILL.md`
   - SOP Master Test Case Suite: `agents/skills/generate-testcase/SKILL.md`
-  - SOP Konversi Dokumen & Calculation: `agents/skills/convert-with-calculation/SKILL.md` & `agents/skills/convert-document/SKILL.md`
+  - SOP Konversi Dokumen & Calculation: `agents/skills/convert-with-calculation/SKILL.md`
   - SOP Eksekusi Pengujian Browser Staging: `agents/skills/browser-qa-execution/SKILL.md`
   - SOP Eksekusi Mobile: `agents/skills/mobile-qa-execution/SKILL.md` (+ knowledge `projects/<slug>/knowledge/mobile/` lewat `seed.json`)
   - SOP Validasi Database: `agents/skills/database-qa-validation/SKILL.md` (+ usulan resep `projects/<slug>/knowledge/db/` setelah disetujui user)
@@ -173,7 +173,7 @@ Catat entri pembelajaran terstruktur ke `runner-skill/testcase-support/qa-learni
 
 > [!CAUTION]
 > **PROTOKOL ANTI-REGRESI & PENCEGAHAN KONFLIK ATURAN (UNIVERSAL GUARDRAIL):**
-> 1. **Dilarang Mengubah/Menghapus Rule Tanpa Persetujuan**: Seluruh aturan fundamental yang sudah stabil pada skill (`prd-analyzer-business`, `generate-testcase`, `convert-document`, `convert-with-calculation`, `qa-review-learning`) **TIDAK BOLEH diubah, diganti, atau dihapus sepihak oleh AI**, kecuali penambahan aturan baru tersebut terbukti objektif lebih baik dan telah disetujui oleh User.
+> 1. **Dilarang Mengubah/Menghapus Rule Tanpa Persetujuan**: Seluruh aturan fundamental yang sudah stabil pada skill (`prd-analyzer-business`, `generate-testcase`, `convert-with-calculation`, `qa-review-learning`) **TIDAK BOLEH diubah, diganti, atau dihapus sepihak oleh AI**, kecuali penambahan aturan baru tersebut terbukti objektif lebih baik dan telah disetujui oleh User.
 > 2. **Pre-Calibration Sanity & Conflict Check**: Sebelum menyuntikkan aturan baru ke skill target:
 >    - Pastikan aturan baru **TIDAK BERTENTANGAN** dengan guardrail fundamental (seperti: *Zero-Wild-Guess Policy*, grounding visual `projects/<slug>/knowledge/`, penegakan *Triple-Layer Assertions*, dan *Mandatory Clarification Gate*).
 >    - Jika terjadi potensi tumpang tindih (*overlap*), aturan baru harus bersifat **memperketat / melengkapi (additive/enriching)**, bukan membatalkan aturan dasar.

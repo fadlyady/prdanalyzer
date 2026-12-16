@@ -20,7 +20,7 @@ Ubah struktur folder di file itu, bukan di skrip.
 agents/                           (di-commit; `.agents` = symlink kompatibilitas)
   shared/FOUNDATION.md            Pondasi (prinsip, modul, project, peran)
   shared/standards/               analysis.md · testcase.md · status-verdict-evidence.md · api-module-design.md
-  skills/                         prd-analyzer-business · generate-testcase · convert-document · convert-with-calculation
+  skills/                         prd-analyzer-business · generate-testcase · convert-with-calculation
                                   browser-qa-execution · mobile-qa-execution · database-qa-validation · qa-review-learning
   plugins/  mcp_config.json       registrasi MCP per klien agent
   _archive/                       skill lama yang tidak dipakai
@@ -60,7 +60,7 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
 | M4a UI Web | `browser-qa-execution` | `runs/`, `reports/` |
 | M4b UI Mobile | `mobile-qa-execution` | `plans/`, `runs/`, `reports/` |
 | M4d Database | `database-qa-validation` | bukti DB di folder run |
-| M7 Dokumen formal | `convert-document` / `convert-with-calculation` | `.docx` / `.pdf` |
+| M7 Dokumen formal | `convert-with-calculation` (`--no-calc` = konversi saja) | `.docx` / `.pdf` |
 | M8 Learning | `qa-review-learning` | `qa-learnings.md` / `projects/<slug>/learnings.md` |
 
 **Eksekusi dua fase (web & mobile):** fase 1 = eksplorasi interaktif lewat MCP *hanya* untuk target yang belum terbukti;

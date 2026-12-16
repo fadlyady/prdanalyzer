@@ -57,7 +57,7 @@ Berikut adalah urutan alur kerja dari saat dokumen PRD pertama kali diterima hin
           - Menghasilkan: Test_Cases_<Fitur>.xlsx & test-cases-<fitur>.md
                                     │
                                     ▼
-       4. KONVERSI LAPORAN FORMAL     ➔ [convert-document] / [convert-with-calculation]
+       4. KONVERSI LAPORAN FORMAL     ➔ [convert-with-calculation] (--no-calc = konversi saja)
           - Mengonversi analisis/testcase .md menjadi dokumen Word (.docx) / PDF
           - Menghitung formula Risk Coverage & Release Recommendation Gate
           - Menghasilkan: Dokumen audit eksekutif siap cetak/kirim
@@ -204,41 +204,17 @@ Pastikan menghasilkan file Excel 15 kolom dan Markdown untuk keperluan automasi.
 
 ---
 
-### SKILL 3: `convert-document`
-> **Kategori**: Dokumentasi Eksekutif & Ekspor Dokumen  
-> **Target Pengguna**: QA Lead, PM, Technical Writer, Manajemen.
+### SKILL 3: konversi saja (`convert-with-calculation --no-calc`)
+> Skill `convert-document` sudah dilebur ke `convert-with-calculation` (D-043; arsip di `agents/_archive/convert-document/`).
 
-#### A. Apa itu Skill Ini? (Analogi Sederhana)
-Mengubah file catatan teknis Markdown (`.md`) yang biasa dibaca oleh programmer menjadi berkas formal Word (`.docx`) atau PDF (`.pdf`) yang rapi, elegan, dan siap dipresentasikan di rapat direksi atau audit ISO/kepatuhan.
-
-Fitur dokumen yang dihasilkan:
-- Halaman judul formal dan tabel metadata RACI (siapa pembuat, peninjau, dan approver).
-- Tabel dengan pewarnaan zebra (*alternating row*), border elegan, dan font Arial formal.
-- Blockquote catatan dan peringatan berstandar korporat.
-
-#### B. Kapan Harus Digunakan?
-- Saat dokumen analisis atau test walkthrough perlu dikirimkan ke pihak eksternal, manajemen, atau klien.
-- Ketika tim membutuhkan dokumentasi versi arsip (*evidence-grade audit*).
-
-#### C. Prasyarat & Persiapan
-- Berkas Markdown input (misalnya dokumen analisis PRD).
-- Python 3 dengan pustaka `python-docx` sudah terinstal di sistem.
-
-#### D. Panduan Langkah demi Langkah (Step-by-Step)
-1. **Cara 1 (Melalui Chat AI)**:
-   Cukup minta AI mengonversi file yang diinginkan.
-   ```text
-   Tolong konversi file `projects/<slug>/features/<fitur>/`PRD_Analysis_WhatsApp_Flow.md 
-   menjadi dokumen Word (.docx) formal menggunakan skill /convert-document.
-   ```
-2. **Cara 2 (Langsung via Terminal)**:
-   ```bash
-   python3 agents/skills/convert-document/scripts/md_to_docx.py \
-     "`projects/<slug>/features/<fitur>/`PRD_Analysis_WhatsApp_Flow.md" \
-     "projects/<slug>/features/<fitur>/reports/01-analysis.docx" \
-     --contributor "Nama Anda" \
-     --approver "Nama QA Lead / PM"
-   ```
+Untuk dokumen Word/PDF formal **tanpa** scorecard perhitungan (walkthrough, catatan, laporan yang sudah punya verdict):
+```bash
+python3 agents/skills/convert-with-calculation/scripts/md_to_docx.py \
+  projects/<slug>/features/<fitur>/01-analysis.md \
+  projects/<slug>/features/<fitur>/reports/01-analysis.docx \
+  --no-calc --contributor "Nama Anda" --approver "Nama QA Lead / PM"
+```
+PDF: `md_to_pdf.py` dengan opsi yang sama. Dari chat: "konversi `01-analysis.md` ke Word tanpa perhitungan".
 
 ---
 
@@ -247,7 +223,7 @@ Fitur dokumen yang dihasilkan:
 > **Target Pengguna**: QA Lead, Engineering Manager, Product Director.
 
 #### A. Apa itu Skill Ini? (Analogi Sederhana)
-Mirip dengan `convert-document`, namun dilengkapi dengan **kalkulator otomatis**. Skill ini membaca risk register analisa dan `02-testcases.md` di folder fitur yang sama, menghitung risiko yang benar-benar dirujuk test case, lalu memberi **Test Design Readiness**: **READY**, **READY WITH GAPS**, **NOT READY**, atau **INSUFFICIENT DATA** (bila belum ada test case). Ini kesiapan desain uji, bukan verdict rilis; verdict rilis hanya dari hasil eksekusi yang direview.
+Mode default (tanpa `--no-calc`) dilengkapi dengan **kalkulator otomatis**. Skill ini membaca risk register analisa dan `02-testcases.md` di folder fitur yang sama, menghitung risiko yang benar-benar dirujuk test case, lalu memberi **Test Design Readiness**: **READY**, **READY WITH GAPS**, **NOT READY**, atau **INSUFFICIENT DATA** (bila belum ada test case). Ini kesiapan desain uji, bukan verdict rilis; verdict rilis hanya dari hasil eksekusi yang direview.
 
 Formula Matematis yang Dihitung:
 1. **Basic Risk Coverage (%)**: Rasio jumlah risiko yang teruji dibandingkan total risiko yang teridentifikasi.
@@ -833,7 +809,7 @@ dan bandingkan perubahan struktur UI dengan peta sebelumnya.
 | :--- | :--- | :--- |
 | *"Saya baru dapat dokumen PRD dari PM, harus mulai dari mana?"* | **`prd-analyzer-business`** | `PRD_Analysis_*.md`, `questions-for-pm-*.md` |
 | *"Analisis sudah disetujui, saya butuh file Excel test case untuk di-upload ke Jira/TestRail."* | **`generate-testcase`** | `Test_Cases_*.xlsx`, `test-cases-*.md` |
-| *"Saya butuh dokumen Word formal untuk dibagikan ke manajemen/stakeholder."* | **`convert-document`** | Dokumen `.docx` formal dengan format RACI |
+| *"Saya butuh dokumen Word formal untuk dibagikan ke manajemen/stakeholder."* | **`convert-with-calculation --no-calc`** | Dokumen `.docx` formal dengan format RACI |
 | *"Manajemen meminta skor kesiapan rilis (Go / No-Go) sebelum deployment."* | **`convert-with-calculation`** | Laporan `.docx` dengan Release Gate Scorecard |
 | *"Saya ingin mengetes web staging langsung di Chrome secara otomatis dan merekam buktinya."* | **`browser-qa-execution`** | Folder `runs/` & `reports/` fitur (Laporan Word) |
 | *"Saya ingin mengetes aplikasi Android staging langsung di HP dan merekam buktinya."* | **`mobile-qa-execution`** | Folder `runner-skill/mobile-execution/_unassigned-runs/` & Laporan Word |

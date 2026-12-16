@@ -84,6 +84,10 @@ def write(client):
             if os.path.lexists(link):
                 print(f'LEWATI {link}: sudah ada dan bukan symlink yang benar'); continue
             os.symlink(target, link); print('symlink', os.path.relpath(link, ROOT), '->', target)
+        for n in sorted(os.listdir(d)):  # skill yang sudah dihapus/diarsipkan: buang symlink yatimnya
+            link = os.path.join(d, n)
+            if os.path.islink(link) and n not in skill_links() and os.readlink(link).startswith(os.path.join('..', '..', SKILLS)):
+                os.unlink(link); print('hapus symlink yatim', os.path.relpath(link, ROOT))
     if client == 'antigravity':
         print('CATATAN: format file aturan Antigravity belum diverifikasi; AGENTS.md + agents/mcp_config.json dibuat. '
               'Periksa dokumentasi Antigravity saat mengaktifkan (D-029).')
@@ -103,6 +107,10 @@ def check():
         link = os.path.join(ROOT, '.claude', 'skills', n)
         if not (os.path.islink(link) and os.readlink(link) == os.path.join('..', '..', SKILLS, n)):
             errs.append(f'.claude/skills/{n} tidak menunjuk {SKILLS}/{n}')
+    sd = os.path.join(ROOT, '.claude', 'skills')
+    for n in sorted(os.listdir(sd)) if os.path.isdir(sd) else []:
+        if os.path.islink(os.path.join(sd, n)) and n not in skill_links():
+            errs.append(f'.claude/skills/{n} menunjuk skill yang tidak ada (jalankan --client claude)')
     for e in errs:
         print('BEDA ', e)
     print('CLIENT CHECK OK' if not errs else f'CLIENT CHECK GAGAL ({len(errs)})')
