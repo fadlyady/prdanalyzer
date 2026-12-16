@@ -79,6 +79,19 @@ function targetArgs(t) {
   return { target: t };
 }
 
+/** Langkah manual QA (mis. membaca OTP dari WhatsApp lalu mengetiknya). Tanpa terminal interaktif = tidak bisa -> BLOCKED. */
+async function askManual(text) {
+  if (SELFTEST && process.env.FAKE_MANUAL_CONFIRM) return process.env.FAKE_MANUAL_CONFIRM === '1' ? { ok: true } : { ok: false, reason: `manual QA tidak dikonfirmasi: ${text}` };
+  if (!process.stdin.isTTY) return { ok: false, reason: `butuh aksi manual QA (jalankan runner di terminal interaktif): ${text}` };
+  const { createInterface } = await import('node:readline/promises');
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  process.stdout.write('\x07');
+  const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 300000);
+  try { await rl.question(`\n  >>> AKSI MANUAL QA: ${text}\n  >>> Tekan Enter jika sudah... `, { signal: ac.signal }); return { ok: true }; }
+  catch { return { ok: false, reason: `manual QA tidak dikonfirmasi dalam 5 menit: ${text}` }; }
+  finally { clearTimeout(tm); rl.close(); }
+}
+
 async function runStep(s, tcId, ctx) {
   const t = s.target || {};
   if (s.action === 'navigate') {
@@ -133,9 +146,19 @@ async function runCase(tc, kind) {
   }
   log(`\n### ${tc.id} — ${res.title}`);
   const ctx = { page: entry };
-  let fail = null; let asserted = 0; const partial = []; const notes = [];
+  let fail = null; let asserted = 0; const partial = []; const notes = []; const manual = [];
+  let mutBlockedAt = null; let mutExecuted = false;
   for (const s of tc.steps || []) {
     if (STOP_BY_USER) break;
+    if (s.manual) {
+      // Mutasi sebelumnya diblokir (mis. persetujuan "Dibatasi"): langkah manual sesudahnya tidak bermakna -> dilewati, tanpa meminta QA.
+      if (mutBlockedAt) { notes.push(`Langkah manual ${s.id} dilewati: mutasi ${mutBlockedAt} diblokir`); log(`  skip ${s.id} (manual; mutasi ${mutBlockedAt} diblokir)`); continue; }
+      const m = await askManual(s.manual);
+      res.steps.push({ id: s.id, desc: s.manual, ok: m.ok, detail: m.ok ? 'manual QA -> selesai' : m.reason });
+      if (!m.ok) { log(`  FAIL ${s.id} manual :: ${m.reason}`); fail = { kind: 'manual', status: 'MANUAL_NOT_DONE', reason: m.reason, step: s.id }; break; }
+      manual.push(s.id); log(`  man  ${s.id} ${s.manual}`);
+      if (!s.action || s.action === 'TODO') continue;
+    }
     let r;
     try { r = await runStep(s, tc.id, ctx); }
     catch (e) { r = { ok: false, fail: { kind: 'exception', status: 'ERROR', reason: e.message, target: s.target, page: ctx.page }, detail: `ERROR ${e.message}` }; }
@@ -144,14 +167,23 @@ async function runCase(tc, kind) {
     asserted += r.asserted || 0;
     if (r.note) notes.push(r.note);
     if (r.stop) { log(`  STOP ${s.id} ${s.desc || ''} :: ${r.detail}`); fail = { kind: 'action', status: 'STOPPED_BY_USER', reason: r.detail }; break; }
-    if (r.ok) { if (r.partial) partial.push(`${s.id}: ${r.partial}`); log(`  ${r.partial ? 'PART' : 'ok  '} ${s.id} ${s.desc || ''} :: ${r.detail}`); continue; }
+    if (r.ok) {
+      if (r.partial) { partial.push(`${s.id}: ${r.partial}`); if (!mutBlockedAt) mutBlockedAt = s.id; }
+      else if (s.mutation) mutExecuted = true;
+      log(`  ${r.partial ? 'PART' : 'ok  '} ${s.id} ${s.desc || ''} :: ${r.detail}`); continue;
+    }
     if (s.optional && r.fail && r.fail.kind !== 'assert') { notes.push(`Langkah opsional ${s.id} dilewati (${r.fail.status})`); log(`  skip ${s.id} (opsional) :: ${r.detail}`); continue; }
+    if (mutBlockedAt) {
+      // Langkah sesudah mutasi yang diblokir bergantung pada mutasi itu: gagalnya bukan bukti defect/selector -> TC berhenti sebagai PARTIAL.
+      partial.push(`${s.id}: tidak bisa diteruskan karena mutasi ${mutBlockedAt} diblokir (${r.fail && (r.fail.reason || r.fail.status) || '-'})`);
+      log(`  stop ${s.id} :: bergantung pada mutasi ${mutBlockedAt} yang diblokir`); break;
+    }
     log(`  FAIL ${s.id} ${s.desc || ''} :: ${r.detail}`);
     fail = { ...r.fail, step: s.id }; break;
     // SESSION_LOST ditangani di bawah
   }
   if (fail) {
-    const cat = fail.status === 'STOPPED_BY_USER' ? 'guard' : (SESSION_LOST ? 'environment' : TRIAGE.classify(fail, REG));
+    const cat = fail.status === 'STOPPED_BY_USER' ? 'guard' : (SESSION_LOST || fail.kind === 'manual' ? 'environment' : TRIAGE.classify(fail, REG));
     res.triage = { category: cat, step: fail.step || '-', target: fail.target || null, page: TRIAGE.pageKey(fail.page) || entry, reason: String(fail.reason || fail.status || '').slice(0, 300) };
     res.failure_category = TRIAGE.ENUM[cat];
     res.status = TRIAGE.STATUS[cat] || 'BLOCKED';
@@ -163,7 +195,12 @@ async function runCase(tc, kind) {
     res.status = 'PARTIAL TEST WITH REASON'; res.notes.push(`Partial: ${partial.join('; ')}`);
   } else if (!asserted && kind === 'tc') {
     res.status = 'PASSED (LOW CONFIDENCE)'; res.notes.push('Tidak ada assertion (check) di plan untuk TC ini — hasil tidak terbukti otomatis.');
+  } else if (manual.length && kind === 'tc') {
+    res.status = 'PASSED (LOW CONFIDENCE)'; // executor-contract §5: TC dengan langkah manual maksimal LOW CONFIDENCE
   } else res.status = 'PASSED';
+  if (manual.length) res.notes.push(`Langkah dilakukan MANUAL oleh QA: ${manual.join(', ')}`);
+  if (mutBlockedAt) res.mutation_blocked = mutBlockedAt;
+  res.mutation_executed = mutExecuted;
   if (kind === 'tc' && tc.layers_not_in_scope && tc.layers_not_in_scope.length) res.notes.push(`Layer ${tc.layers_not_in_scope.join('/')}: NOT IN SCOPE run UI web.`);
   res.notes.push(...notes);
   if (kind === 'tc') breaker.record(res.triage ? res.triage.page : entry, res.triage && res.triage.category, !res.triage);

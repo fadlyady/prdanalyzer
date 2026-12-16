@@ -105,5 +105,23 @@ fs.mkdirSync(path.join(P, '.locks'), { recursive: true });
 fs.writeFileSync(path.join(P, '.locks', 'OWNER_1.json'), JSON.stringify({ account: 'OWNER_1', owner: 'qa@lain', host: require_os().hostname(), pid: process.pid, feature: 'lain', plan: 'x', since: new Date().toISOString(), ttl_min: 60 }));
 run({}, '20261201_090909', [], rpf); const rr = JSON.parse(fs.readFileSync(path.join(rd('20261201_090909'), 'runner_results.json'), 'utf8'));
 ok(/sedang dipakai run lain/.test(rr.error || '') && rr.testcases.every(x => x.status === 'BLOCKED'), 'runner web: akun dipegang run lain yang masih hidup -> run berhenti, TC BLOCKED');
+fs.rmSync(path.join(P, '.locks'), { recursive: true, force: true });
+// ---- langkah manual & mutasi diblokir (persetujuan "Dibatasi") ----
+const fin = { mutation: { category: 'financial' } };
+const manPlan = { ...plan, feature: 'webman', blocked: [], not_in_scope: [], testcases: [
+  tc('WEB-MB-001', [nav('N', '/a'), click('S1', 'PARTIAL', fin), { id: 'S2', tcStep: 2, manual: 'isi OTP dari WhatsApp', action: 'click', target: { text: 'Simpan' } }, click('S3', 'MISSING', ck('FAILME'))], { resources: 'wd:1@owner' }),
+  tc('WEB-MAN-001', [nav('N', '/a'), click('S1', 'Simpan', fin), { id: 'S2', tcStep: 2, manual: 'isi OTP dari WhatsApp', action: 'click', target: { text: 'Simpan' }, ...ck('ok') }], { resources: 'otp:1@owner' })] };
+const mpf = path.join(F, 'plans', 'webman.web.owner.plan.json'); fs.writeFileSync(mpf, JSON.stringify(manPlan));
+const before = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').length;
+run({ FAKE_MANUAL_CONFIRM: '1' }, '20261201_101010', [], mpf);
+const mres = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_101010', 'runner_results.json'), 'utf8')).testcases.map(x => [x.id, x]));
+ok(mres['WEB-MB-001'].status === 'PARTIAL TEST WITH REASON' && /dilewati: mutasi S1/.test(mres['WEB-MB-001'].notes.join(' ')) && /bergantung|diteruskan/.test(mres['WEB-MB-001'].notes.join(' ')),
+  'runner web: mutasi diblokir -> langkah manual dilewati, kegagalan sesudahnya = PARTIAL (bukan FAILED/BLOCKED)');
+ok(mres['WEB-MAN-001'].status === 'PASSED (LOW CONFIDENCE)' && /MANUAL/.test(mres['WEB-MAN-001'].notes.join(' ')), 'runner web: langkah manual dikonfirmasi QA -> dijalankan, status maksimal LOW CONFIDENCE');
+const after = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).slice(before);
+ok(after.length === 1 && after[0].tc === 'WEB-MAN-001', 'runner web: TC yang mutasi pertamanya diblokir tidak memakai kuota');
+run({}, '20261201_111111', ['--only', 'WEB-MAN-001'], mpf);
+const mres2 = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_111111', 'runner_results.json'), 'utf8')).testcases.find(x => x.id === 'WEB-MAN-001');
+ok(mres2.status === 'BLOCKED' && mres2.triage.category === 'environment', 'runner web: langkah manual tanpa terminal interaktif -> BLOCKED [environment], bukan FAILED');
 fs.rmSync(P, { recursive: true, force: true });
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

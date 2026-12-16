@@ -62,6 +62,7 @@ function recordUsage(featureDir, results, planTcs, { account, role, runId }) {
   const lines = [];
   for (const r of results || []) {
     if (!r || /^(BLOCKED|NOT IN SCOPE)/.test(r.status || '')) continue;
+    if (r.mutation_blocked && r.mutation_executed === false) continue; // mutasi pertama sudah diblokir (mis. persetujuan "Dibatasi") -> kuota tidak terpakai
     const tc = byId.get(r.id); if (!tc || !tc.resources) continue;
     for (const u of parseResources(tc.resources)) {
       const acc = !u.who || u.who.toLowerCase() === String(role || '').toLowerCase() ? account : (/^[A-Z][A-Z0-9_]*_\d+$/.test(u.who) ? u.who : null);
