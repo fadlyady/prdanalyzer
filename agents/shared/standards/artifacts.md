@@ -28,7 +28,8 @@ Nama file artefak di folder fitur: `<prefix>_<fitur>_<nama dasar>`, mis. `custom
 - `<prefix>` = `project.yaml › file_prefix`, kosong = slug folder project.
 - Pola diatur sekali di `scripts/lib/qa-paths.json › artifact_pattern`; skrip memakai `qa_paths.artifact(feature_dir, kunci)`.
 - Membaca: nama baru dulu, lalu nama dasar lama (kompatibel). Membuat: selalu nama baru.
-- Migrasi folder lama: `python3 scripts/qa_feature.py rename-artifacts <fitur>` (dry-run) → `--apply` (manifest di `.backup/`) → `--undo <manifest>`.
+- Fitur lama **tidak** dimigrasi (D-040): nama lama tetap dibaca. `python3 scripts/qa_feature.py rename-artifacts <fitur>` tersedia
+  bila suatu saat diputuskan lain (dry-run → `--apply` → `--undo <manifest>`).
 - Folder run (`runs/run_*`) tidak di-rename karena dirujuk audit berantai.
 
 ## 3. Versi & ketertelusuran

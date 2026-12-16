@@ -62,6 +62,8 @@ def lint_skill(d, strict):
     if re.search(r'<[A-Za-z/][^>]*>', desc):
         out.append(('error', 'description memuat tag <...>'))
     n = body.count('\n') + 1
+    if n < 30 and not os.path.isdir(os.path.join(d, 'references')) or not re.search(r'(?m)^#{1,3} ', body):
+        out.append(('error', f'isi hanya {n} baris / tanpa judul — kemungkinan terpotong'))
     if n > MAX_ERR:
         out.append((hard, f'isi {n} baris (> {MAX_ERR})'))
     elif n > MAX_OK:
