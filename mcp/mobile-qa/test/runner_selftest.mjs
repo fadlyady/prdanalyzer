@@ -26,6 +26,7 @@ const plan = { schema: 'qa-plan/v1', platform: 'android', feature: 'mobdemo', ro
     { id: 'MOB-X-001B', title: 'dependency ada', priority: 'P1', depends_on: ['MOB-X-001A'], expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'type', target: { id: 'q' }, value: '${TAG:MOB-X-001A}' }), step('E1', { tcExpected: 1, assert: 'visible', expected: 'X' })] },
     { id: 'MOB-Y-001B', title: 'dependency belum', priority: 'P1', depends_on: ['MOB-Y-001A'], expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { id: 'a' } })] },
     { id: 'MOB-FAIL-001', title: 'gagal', priority: 'P1', expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { id: 'a' } }), step('E1', { tcExpected: 1, assert: 'visible', expected: 'FAILME' })] },
+    { id: 'MOB-MB-001', title: 'mutasi diblokir', priority: 'P1', expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { label: 'PARTIAL' }, mutation: { category: 'financial' } }), step('S2', { tcStep: 2, manual: 'isi OTP' }), step('E1', { tcExpected: 1, assert: 'visible', expected: 'FAILME' })] },
     { id: 'MOB-CRASH-001', title: 'sesi putus', priority: 'P1', expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { label: 'CRASH' } })] },
     { id: 'MOB-AFTER-001', title: 'setelah putus', priority: 'P1', expected: ['[UI] X'], steps: [step('S1', { tcStep: 1, do: 'tap', target: { id: 'a' } })] },
   ] };
@@ -37,6 +38,7 @@ const r1 = run({ FAKE_MANUAL_CONFIRM: '1' }, '20261127_010101'); const d = read(
 ok(st['MOB-OK-001'].status === 'PASSED', 'runner: TC lolos -> PASSED');
 ok(st['MOB-MAN-001'].status === 'PASSED (LOW CONFIDENCE)' && /MANUAL/.test(st['MOB-MAN-001'].notes), 'runner: langkah manual QA -> maks. LOW CONFIDENCE + catatan');
 ok(st['MOB-NA-001'].status === 'PASSED (LOW CONFIDENCE)' && /tanpa assertion/.test(st['MOB-NA-001'].notes), 'runner: Expected [UI] tanpa assertion -> LOW CONFIDENCE');
+ok(st['MOB-MB-001'].status === 'PARTIAL TEST WITH REASON' && /dilewati: mutasi/.test(String(st['MOB-MB-001'].notes)) && /tidak bisa diteruskan/.test(String(st['MOB-MB-001'].notes)), 'runner: mutasi diblokir -> manual dilewati, kegagalan sesudahnya PARTIAL (bukan FAILED)');
 ok(st['MOB-DB-001'].status === 'PASSED' && /NOT IN SCOPE/.test(st['MOB-DB-001'].notes), 'runner: layer DB -> NOT IN SCOPE dicatat, status UI tidak turun');
 ok(st['MOB-VIO-001'].status === 'BLOCKED' && /PLAN_VIOLATION/.test(st['MOB-VIO-001'].notes), 'runner: PLAN_VIOLATION -> BLOCKED (bukan FAILED)');
 ok(st['MOB-UNK-001'].status === 'BLOCKED', 'runner: langkah tak dikenal -> BLOCKED');

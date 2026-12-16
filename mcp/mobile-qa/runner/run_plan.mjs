@@ -218,13 +218,19 @@ async function runCase(tc, kind) {
   if (tc.record) await call('qa_screen_recording', { action: 'start', tcId: tc.id });
   let firstFail = null;
   let failed = false, partial = [], low = false, softFail = [], guards = [], blocked = [], manual = []; const setupLow = []; let lastSetupLowIdx = -1, verifiedAfterSetup = false;
+  let mutBlockedAt = null, mutExecuted = false; const mbNotes = [];
   for (const [i, s] of (tc.steps || []).entries()) {
     if (STOP_BY_USER) break;
+    // Mutasi sebelumnya diblokir (persetujuan "Dibatasi"/safe): langkah manual sesudahnya tidak diminta ke QA.
+    if (mutBlockedAt && s.manual) { mbNotes.push(`Langkah manual "${s.manual}" dilewati: mutasi ${mutBlockedAt} diblokir`); log(`  skip manual (mutasi ${mutBlockedAt} diblokir)`); continue; }
     let r; try { r = await runStep(s, tc.id, i + 1); } catch (e) {
       // Sesi/device putus = TC tidak selesai dijalankan (BLOCKED + run berhenti); error elemen tetap FAILED.
       if (/session|socket|ECONN|not connected|terminated|instrumentation|device offline|closed/i.test(e.message)) { r = { ok: false, blocked: true, env: true, detail: `ERROR sesi/device: ${e.message}` }; SESSION_LOST = e.message; }
       else r = { ok: false, detail: `ERROR ${e.message}` };
     }
+    if (mutBlockedAt && !r.ok && !s.soft && !r.env) { partial.push(`langkah "${s.desc || i + 1}" tidak bisa diteruskan karena mutasi ${mutBlockedAt} diblokir (${r.detail})`); log(`  stop ${s.desc || ''} :: bergantung pada mutasi ${mutBlockedAt} yang diblokir`); res.steps.push({ desc: s.desc, ...r }); break; }
+    if (r.partial && !mutBlockedAt) mutBlockedAt = s.id || s.desc || `#${i + 1}`;
+    else if (r.ok && !r.partial && s.mutation) mutExecuted = true;
     if (r.blocked) { if (!firstFail) firstFail = { s, r }; blocked.push(r.detail); log(`  BLKD ${s.desc || ''} :: ${r.detail}`); res.steps.push({ desc: s.desc, ...r }); break; }
     if (r.manual) manual.push(s.desc || r.detail);
     if (s.expectNoGuard && r.guard) { r.ok = false; r.detail += ' [EXPECTATION: aksi ini tidak boleh membuat app keluar]'; }
@@ -238,6 +244,8 @@ async function runCase(tc, kind) {
     if (!r.ok && !s.soft) { if (!firstFail) firstFail = { s, r }; failed = true; if (!s.continueOnFail) break; }
   }
   if (setupLow.length && !verifiedAfterSetup) low = true; // navigasi LOW tanpa bukti HIGH -> tetap LOW
+  if (mutBlockedAt) { res.mutation_blocked = mutBlockedAt; res.notes = (res.notes || []).concat(mbNotes); }
+  res.mutation_executed = mutExecuted;
   const ev = SESSION_LOST ? {} : await call('qa_capture_evidence', { tcId: tc.id, step: 'final', status: failed ? 'FAILED' : 'END' }).catch(() => ({}));
   res.evidence = [ev.screenshot, ev.logcat].filter(Boolean);
   // Expected [UI] tanpa assertion di plan -> tidak terbukti otomatis
