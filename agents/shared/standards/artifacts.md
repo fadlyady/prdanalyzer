@@ -18,6 +18,8 @@ yang dioper lewat chat.
 | — | `plans/*.plan.json` | B (M3b) | engine, runner | `qa-plan/v1` + `qa_plan.py validate` |
 | — | `runs/<run>/run_results.json`, `report_data.json` | engine, runner, `qa_manual_results.py` | review, laporan, ringkasan | `standards/status-verdict-evidence.md` |
 | — | `projects/<slug>/resources.yaml` | user/A | A (jadwal), B (lease & budget) | `qa_resource.py validate` |
+| — | `runs/resource_usage.jsonl` | B / tester (`qa_resource.py use`) | `qa_exec_plan.py`, `qa_resource.py budget` | — |
+| — | `runs/manual_imports.json`, `reports/exec_plan_options.json` | `qa_manual_results.py`, `qa_exec_plan.py` | skrip yang sama | — |
 
 ## 2. Penamaan (D-028, K5)
 

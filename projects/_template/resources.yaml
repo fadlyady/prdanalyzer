@@ -1,0 +1,13 @@
+# Sumber daya terbatas per akun (D-033) — TANPA rahasia: akun ditulis sebagai suffix (OWNER_1), bukan kredensial.
+# Dipakai: qa_exec_plan.py (jadwal harian; TC digeser bila kuota habis) dan qa_resource.py (validate | budget | use).
+# Di TC: "- **Resources**: <jenis>:<n>@<role atau akun>", mis. "otp:1@owner_vip; wd:1@owner_vip".
+version: 1
+timezone: Asia/Jakarta
+kinds: {}
+  # <jenis>: { label: <teks>, quota_per_day: <angka>, cooldown_min: <menit jeda antar-pemakaian>, reset: "HH:MM", unit: <opsional> }
+  # contoh:
+  # otp: { label: Request OTP, quota_per_day: 5, cooldown_min: 3, reset: "00:00" }
+shared_accounts: []          # akun yang dipakai lintas platform/eksekutor -> jangan dijalankan paralel
+one_shot: []                 # status akun sekali jalan: changed_by dijadwalkan setelah semua needed_by
+  # - { account: USER_X_1, state: "nomor belum verified", needed_by: [TC-ID, ...], changed_by: [TC-ID] }
+windows: {}                  # jendela waktu bernama, mis. tengah_malam: "23:50-00:15"

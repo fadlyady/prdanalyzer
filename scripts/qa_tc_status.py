@@ -7,10 +7,11 @@ Alur: jalankan dulu `qa_feature_summary.py <fitur>` (membuat reports/feature_sum
   1. Ambil ringkasan terbaru (atau --summary). Status per TC dihitung HANYA dari hasil platform suite ini (--platform):
      suite web tidak ikut BLOCKED karena bagian android-nya dijalankan di suite mobile, dan sebaliknya.
      Beberapa role: hasil terburuk (FAILED > BLOCKED > PARTIAL > SKIP > PASSED LOW CONFIDENCE > PASSED). Belum ada run -> "Belum dijalankan".
-  2. Tulis reports/tc_status.json (dibaca tc_export_xlsx.py untuk kolom 22 "Status").
+  2. Tulis reports/tc_status.json (dibaca tc_template.py export untuk kolom "Status Hasil Uji").
   3. Perbarui bagian otomatis "## Status Hasil Uji" di 02-testcases.md (di antara penanda STATUS-HASIL, sebelum modul pertama).
      Blok TC tidak diubah -> kontrak TC, parser, dan baseline skenario tetap; penanda ini dikecualikan dari baseline.
-  4. Ekspor ulang 02-testcases.xlsx (kolom "Status" terisi) dan --verify.
+  4. Ekspor ulang 02-testcases.xlsx (kolom "Status Hasil Uji" terisi, mengikuti template) dan --verify.
+  5. Bila rencana eksekusi (03-execution-plan.xlsx) sudah ada: build ulang tanpa writeback -> status terakhir & Riwayat Hasil (D-038).
 TC yang sengaja dilewati: <fitur>/runs/tc_skip.json {"skip": {ID: alasan}} -> bila belum ada hasil run, status "SKIP — <alasan>".
 TC yang diblokir keputusan user: {"blocked": {ID: alasan}} di file yang sama -> bila belum ada hasil run, status "BLOCKED — <alasan>".
 Kolom/bagian "Status" = hasil uji. Field "Status" di blok TC (Draft/Ready) = status desain, tidak disentuh.
@@ -106,6 +107,10 @@ def main(a):
     filled = sum(1 for v in st.values() if v['label'] != 'Belum dijalankan')
     print(f'Status hasil uji ({platform}): {filled}/{len(st)} TC terisi -> {os.path.relpath(tcf, ROOT)} (bagian "Status Hasil Uji") + kolom "Status" di Excel')
     print((r1.stdout or r1.stderr).strip()); print((r2.stdout or r2.stderr).strip())
+    if os.path.exists(qa_paths.artifact(fdir, 'exec_plan_xlsx')):  # tempat ke-3 (D-038): rencana eksekusi ikut diperbarui
+        r3 = subprocess.run([sys.executable, os.path.join(HERE, 'qa_exec_plan.py'), 'build', fdir, '--no-writeback', '--quiet'],
+                            capture_output=True, text=True)
+        print('Rencana eksekusi diperbarui (status terakhir & Riwayat Hasil).' if r3.returncode == 0 else 'Rencana eksekusi GAGAL diperbarui:\n' + (r3.stdout + r3.stderr).strip())
     return 0 if r2.returncode == 0 else 1
 
 

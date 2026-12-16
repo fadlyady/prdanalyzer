@@ -80,10 +80,23 @@ di pernyataan scope. Est, jadwal, dan readiness hanya menghitung layer yang dipi
   **Urutan Eksekusi** (lembar kerja; kolom Hasil berupa dropdown status standar), **Riwayat Hasil** (semua run per TC).
 - Baris `- **Eksekusi**: …` ditulis balik ke `02-testcases.md` (`--no-writeback` untuk tidak menulis).
 - Hasil uji per TC juga ditulis ke file test case (kolom "Status Hasil Uji" + bagian otomatis MD, D-038).
-- Lembar manual yang sudah diisi: `python3 scripts/qa_manual_results.py import <xlsx>` → run standar
-  `runs/run_<fitur>_manual_<ts>/` sehingga ringkasan, review, dan verdict sama dengan run otomatis.
+- Lembar manual yang sudah diisi: `python3 scripts/qa_manual_results.py import <xlsx> [--refresh]` → satu run standar per sesi
+  `runs/run_<fitur>_manual_<ts>_<platform>-<role>/` sehingga ringkasan, review, verdict, dan Riwayat Hasil sama dengan run otomatis.
+  Baris yang sudah diimpor dilewati; isian manual di lembar dipertahankan saat `build` ulang.
+- Opsi `--layers`/`--platform` terakhir disimpan di `reports/exec_plan_options.json`; `qa_tc_status.py` membangun ulang rencana
+  (tanpa writeback) setiap kali status hasil uji diperbarui.
 
-## 8. Validasi `check`
+## 8. Sumber daya terbatas (`projects/<slug>/resources.yaml`)
+
+- `kinds`: kuota per akun per hari (`quota_per_day`), jeda antar-pemakaian (`cooldown_min`), jam reset (`reset`). TC menulis
+  `Resources: <jenis>:<n>@<role|akun>`; role diterjemahkan ke akun lewat `project.yaml › platform_accounts`/`roles`.
+- `one_shot`: status akun sekali jalan; TC `changed_by` otomatis dijadwalkan setelah semua `needed_by` (dependensi implisit).
+- `shared_accounts`: akun lintas platform/eksekutor (jangan paralel). `windows`: jendela waktu bernama.
+- Pemakaian nyata dicatat di `runs/resource_usage.jsonl` (`qa_resource.py use <fitur> otp:1@OWNER_1 --tc <ID>`); `build` mengurangi
+  kuota hari 1 dengan pemakaian sejak reset terakhir. `qa_resource.py validate|budget [--plan]` untuk cek skema & sisa kuota.
+  Log naratif (mis. `runs/akun-harian.md`) boleh tetap dipakai; ledger inilah yang dibaca skrip (D-039).
+
+## 9. Validasi `check`
 
 Error (exit 1): siklus `Depends on`; TC `Depends on` ke ID yang tidak ada; smoke bergantung pada TC non-smoke; TC dengan
 `Integrasi` ≠ `—` dinyatakan di W0–W3 tanpa alasan pengecualian.

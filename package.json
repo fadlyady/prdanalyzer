@@ -37,7 +37,11 @@
     "qa:cleanup": "python3 scripts/qa_cleanup.py",
     "qa:ready": "python3 scripts/qa_plan.py ready",
     "qa:run:web": "node mcp/browser-qa/runner/run_plan.mjs",
-    "qa:run:mobile": "node mcp/mobile-qa/runner/run_plan.mjs"
+    "qa:run:mobile": "node mcp/mobile-qa/runner/run_plan.mjs",
+    "qa:exec-plan": "python3 scripts/qa_exec_plan.py",
+    "qa:manual-import": "python3 scripts/qa_manual_results.py import",
+    "qa:resource": "python3 scripts/qa_resource.py",
+    "qa:tc-template": "python3 scripts/tc_template.py"
   },
   "repository": {
     "type": "git",

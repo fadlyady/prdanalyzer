@@ -169,6 +169,15 @@ def cmd_tc(args):
           md_table(rows, ['Item', 'Jenis', 'Status', 'Dipakai TC', 'Catatan'])]
     if impacted:
         md += ['', '## TC Ready yang terdampak', '', *[f'- {t}: ' + ', '.join(k for k, v in bad.items() if t in v['tcs']) for t in impacted]]
+    # template Excel (D-030) & strategi eksekusi (execution-plan.md §9) ikut diperiksa di tahap generate
+    gates = []
+    for label, cmd in (('Template test case (tc_template.py check)', ['tc_template.py', 'check']),
+                       ('Strategi eksekusi (qa_exec_plan.py check)', ['qa_exec_plan.py', 'check', feat_dir])):
+        r = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:], capture_output=True, text=True)
+        gates.append((label, r.returncode, (r.stdout + r.stderr).strip().splitlines()))
+    md += ['', '## Template & strategi eksekusi', '']
+    for label, rc, lines in gates:
+        md += [f'- **{label}**: ' + ('OK' if rc == 0 else 'PERLU DIPERBAIKI')] + [f'  - {l}' for l in lines[-8:]]
     open(out, 'w', encoding='utf-8').write('\n'.join(md) + '\n')
     marked = 0
     if '--mark-blocked' in args and impacted:
@@ -180,7 +189,10 @@ def cmd_tc(args):
         open(src, 'w', encoding='utf-8').write(text)
     print(f'{len(items)} item data: Tersedia {cnt["Tersedia"]}, Kurang {cnt["Kurang"]}, Di-skip {cnt["Di-skip"]} | TC Ready terdampak {len(impacted)}'
           f'{f" | {marked} TC diberi Blocked by" if marked else ""} | {os.path.relpath(out, ROOT)}')
-    sys.exit(1 if cnt['Kurang'] else 0)
+    for label, rc, lines in gates:
+        if rc:
+            print(f'{label}: PERLU DIPERBAIKI — {lines[-1] if lines else ""}')
+    sys.exit(1 if cnt['Kurang'] or any(rc for _, rc, _ in gates) else 0)
 
 
 def node_has(mod, cwd):
