@@ -87,7 +87,7 @@ def compute_verdict(results=None, risks=None, reviewed=False):
         verdict = 'CONDITIONAL GO'
     else:
         verdict = 'GO'
-        conditions.append('Pastikan exit criteria 03-plan.md terpenuhi sebelum GO final.')
+        conditions.append('Pastikan exit criteria di 03-execution-plan terpenuhi sebelum GO final.')
     return dict(verdict=verdict, draft=not reviewed, reasons=reasons, conditions=conditions, counts=counts)
 
 

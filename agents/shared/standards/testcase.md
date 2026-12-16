@@ -1,8 +1,8 @@
-# Standar Test Case (M2) — Kontrak Bersama Semua Eksekutor
+# Standar Test Case (M2) — Kontrak Bersama Semua Eksekutor (v2, 2026-12-16)
 
 TC menyatakan niat uji dan hasil teramati per layer dalam bahasa pengguna. Cara teknis (selector, route, endpoint,
 query) diambil dari binding di `projects/<slug>/knowledge/<layer>/`. Markdown `02-testcases.md` adalah sumber
-kebenaran; Excel adalah hasil ekspor.
+kebenaran (kanonik); Excel adalah hasil ekspor **mengikuti template di repo** (§4). Strategi eksekusi per TC: `execution-plan.md`.
 
 ## 1. Field wajib (header selalu `- **Nama**:` tanpa tambahan dalam kurung)
 
@@ -22,6 +22,11 @@ kebenaran; Excel adalah hasil ekspor.
 | Expected | baris per layer: `[UI] ...`, `[API] ...`, `[DB] ...`, `[LOG] ...`, masing-masing diakhiri label sumber |
 | Capture | nilai runtime untuk layer lain, mis. `order_id ← nomor order pada [UI]` |
 | DB check | opsional, terstruktur: `target=db:main; tabel=<t>; kunci=<k>; kondisi=<...>; timeout=60s` |
+| Description | 1–2 kalimat tujuan TC (kolom `description` template) |
+| Tags | daftar label, mis. `smoke, regresi`; wave & exec class ditambahkan otomatis saat ekspor |
+| Exec class / Integrasi / Mode / Setup group / Resources / Window | strategi eksekusi — definisi & aturan di `execution-plan.md` §1–§2 |
+| Eksekusi | **diisi skrip** (`qa_exec_plan.py build`): `W1 · #012 · 6 mnt` — jangan diisi manual |
+| X <kolom> | kolom tambahan dari template (`from: ai` di `template.map.yaml`); isi sesuai instruksi `tc_template.py describe` |
 
 Navigasi ditulis lewat menu/layar ("Buka menu Pengaturan > Profil"), bukan URL/route, kecuali route terdokumentasi.
 Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau dokumen sumber; selain itu narasi fungsional.
@@ -32,11 +37,16 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 ### ALL-ORD-CHKO-POS-001: Checkout dengan saldo cukup menghasilkan order lunas
 - **Covers**: AC-03, RSK-002
 - **Priority**: P1 | **Type**: Functional | **Status**: Ready
+- **Description**: Memastikan pembeli dengan saldo cukup dapat menyelesaikan checkout dan order tercatat lunas.
+- **Tags**: checkout
 - **Platforms**: web, android, db
 - **Layers**: UI, API, DB
 - **Role**: {{role:buyer}}
 - **Blocked by**: —
 - **Test data**: {{data.buyer_balance_ok}}, {{data.product_a}}
+- **Exec class**: core | **Integrasi**: payment-gateway | **Mode**: auto
+- **Setup group**: SG-01 saldo cukup
+- **Resources**: saldo:1@buyer
 - **Precondition**:
   1. Saldo akun {{data.buyer_balance_ok}} lebih besar dari harga {{data.product_a}}.
 - **Steps**:
@@ -58,22 +68,17 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 3. Status akhir per TC = gabungan run per layer (UI dari run web + DB dari run DB).
 4. `Capture` meneruskan nilai antar eksekutor (pengganti `execution_context.json`).
 
-## 4. Ekspor Excel (D6)
+## 4. Ekspor Excel — mengikuti template di repo (D-030)
 
-`python3 scripts/tc_export_xlsx.py projects/<slug>/features/<fitur>/02-testcases.md` → `02-testcases.xlsx`, sheet `Test Cases`.
-15 kolom lama **tidak diubah** (urutan, nama — termasuk `decription` — dan isi), lalu 6 kolom baru di kanan:
+Format Excel **tidak** ditulis di standar ini. Kolom, urutan, nama, domain nilai, dan gaya diambil dari template aktif
+`agents/shared/templates/testcase/<template>/template.xlsx` lewat `template.map.yaml` (default di `registry.yaml`, bisa ditimpa
+`project.yaml › testcase_template`).
 
-| # | Kolom | Sumber |
-| --- | --- | --- |
-| 1–15 | project_id, suite_id, unique_id, title, decription, precondition, priority, type, status, tags, steps, step_desc, expected_desc, is_automated, user_story | format lama |
-| 16 | platforms | `Platforms` |
-| 17 | layers | `Layers` |
-| 18 | role | `Role` |
-| 19 | covers | `Covers` |
-| 20 | blocked_by | `Blocked by` |
-| 21 | test_data | `Test data` |
-
-Untuk tools internal yang hanya menerima 15 kolom, hapus kolom 16–21. `--verify` membandingkan Excel vs Markdown 1-ke-1.
+- `python3 scripts/tc_template.py check` → template & mapping sinkron (template berubah = merah + daftar selisih).
+- `python3 scripts/tc_template.py describe` → field yang wajib diisi & domain nilai (dibaca skill saat menulis TC).
+- `python3 scripts/tc_template.py export <02-testcases.md>` → `<slug>_<fitur>_02-testcases.xlsx`; lalu `verify`.
+- Template berubah → `inspect` mengusulkan mapping baru → user mengonfirmasi → tidak ada perubahan prompt/skill.
+- Status hasil uji per TC ditulis ke kolom paling kanan "Status Hasil Uji" (`result_column`) oleh `qa_tc_status.py` (D-038).
 
 ## 5. Eksekusi: kesepakatan, role & kriteria masuk
 
@@ -82,39 +87,7 @@ Untuk tools internal yang hanya menerima 15 kolom, hapus kolom 16–21. `--verif
 - **Kriteria masuk eksekusi:** `Status: Ready`, `Blocked by: —`, platform cocok, akun role tersedia, data uji tersedia. Tidak terpenuhi → BLOCKED (bukan FAILED).
 - **Ringkasan fitur:** `python3 scripts/qa_feature_summary.py <fitur>` menggabungkan hasil terbaru setiap TC per role/platform (terburuk menang; role belum dijalankan = BLOCKED).
 
-## 6. Kalimat runner-ready (eksekutor web CLI — opsional)
 
-Bagian ini hanya untuk run cepat dengan runner CLI tanpa plan. Untuk eksekusi yang disepakati, tetap tulis TC sebagai niat uji dan letakkan detail UI di plan.
+## 6. Kalimat runner-ready (runner CLI legacy)
 
-Supaya TC bisa dijalankan dan diverifikasi otomatis tanpa ditebak, tulis Steps dan Expected `[UI]` dengan pola berikut.
-Cek dulu dengan `node agents/skills/browser-qa-execution/scripts/universal_executor.js <file> --lint` (tanpa browser):
-setiap TC diprediksi `RUNNABLE` / `BLOCKED` / `PARTIAL` / `LOW CONFIDENCE` beserta langkah yang perlu ditulis ulang.
-
-| Kebutuhan | Pola langkah |
-| --- | --- |
-| Navigasi | `Akses menu A > B > C.` |
-| Isi field | `Pada input "Label/placeholder", masukkan "nilai".` |
-| Buka dropdown | `Klik dropdown filter "Nama dropdown".` |
-| Pilih opsi | `Pilih opsi "Label persis di UI".` / `Cari dan pilih opsi "Label".` |
-| Klik | `Klik tombol "Label persis".` (label selalu dalam kutip) |
-| Checkbox | `Tekan checkbox pada data pertama` / `… pilih semua` |
-| Tunggu | `Tunggu hingga loading selesai.` / `Tekan Enter.` |
-
-- Kondisi awal (sudah login, data tersedia) masuk **Precondition**, bukan Steps.
-- Label opsi/tombol ditulis **persis** seperti di UI (mis. `"Opsi A/Opsi B"`, bukan singkatan `"Opsi A"`). Beda nama = TC perlu disesuaikan, bukan defect.
-- Langkah yang mengubah data tetap diberi `[MUTATION:<kategori>]`.
-
-| Expected `[UI]` | Arti verifikasi |
-| --- | --- |
-| `Seluruh baris kolom "C" mengandung "v"` | setiap baris memuat v (substring, tidak peka huruf) — untuk pencarian |
-| `Seluruh baris kolom "C" hanya menampilkan "V"` | setiap baris bernilai V utuh ("Active" ≠ "Inactive") — untuk status/enum |
-| `Tidak ada data … "V"` | tidak satu baris pun memuat V |
-| `… selain "V" tidak ditampilkan` | setiap baris memuat V |
-| `Jika tidak ada … ("Pesan kosong")` | dicek hanya saat tabel kosong |
-| `Muncul pesan "Teks"` | teks tampil di halaman |
-| `Indikator loading muncul … selesai` | lulus bila runner mengamati indikator loading muncul lalu hilang |
-| `Jumlah data ter-update …` | lulus bila isi tabel berubah setelah filter/pencarian |
-| `Data … lain tidak ditampilkan` | setiap baris terkait nilai filter/pencarian terakhir |
-
-Kalimat lain tanpa teks teramati (mis. "data bisa diaktifasi") tidak bisa dibuktikan otomatis → `PASSED (LOW CONFIDENCE)`
-atau `PARTIAL`; ganti dengan teks/pesan yang benar-benar tampil.
+Dipindah ke `agents/skills/browser-qa-execution/references/runner-cli-sentences.md` (hanya untuk runner CLI lama tanpa plan).

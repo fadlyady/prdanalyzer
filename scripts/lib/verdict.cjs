@@ -79,7 +79,7 @@ function computeVerdict({ results = [], risks = [], reviewed = false } = {}) {
     reasons.push('Tidak ada TC yang benar-benar dieksekusi (semua BLOCKED/SKIP/NOT IN SCOPE atau kosong).');
   } else if (reasons.length) verdict = 'NO-GO';
   else if (conditions.length) verdict = 'CONDITIONAL GO';
-  else { verdict = 'GO'; conditions.push('Pastikan exit criteria 03-plan.md terpenuhi sebelum GO final.'); }
+  else { verdict = 'GO'; conditions.push('Pastikan exit criteria di 03-execution-plan terpenuhi sebelum GO final.'); }
 
   return { verdict, draft: !reviewed, reasons, conditions, counts };
 }

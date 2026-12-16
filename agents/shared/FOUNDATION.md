@@ -27,7 +27,7 @@ dokumen ini atau standar di `agents/shared/standards/`, dokumen ini yang berlaku
 | M0 Intake | Wajib | `00-scope.md` (via `python3 scripts/qa_feature.py init <fitur>`) |
 | M1 Analisa | Wajib | `01-analysis.md`, `01-questions.md` — skill `prd-analyzer-business` |
 | M2 Test case | Wajib | `02-testcases.md` (+ `02-testcases.xlsx`) — skill `generate-testcase` |
-| M3 Plan & data | Wajib bila ada eksekusi | `03-plan.md` (scope run, exit criteria, data set, binding) |
+| M3 Strategi eksekusi | Wajib bila ada eksekusi | `03-execution-plan.md/.xlsx` (wave, urutan, estimasi, jadwal, sumber daya, layer per run) — `qa_exec_plan.py`, standar `execution-plan.md`; plan per run di `plans/` |
 | M4a UI Web | Opsional | `runs/` — skill `browser-qa-execution` |
 | M4b UI Mobile | Opsional | `runs/`, `plans/` — skill `mobile-qa-execution` |
 | M4c API | Opsional (rancangan) | `runs/` — lihat `agents/shared/standards/api-module-design.md` |
@@ -59,4 +59,6 @@ User yang menjalankan workflow adalah reviewer dan pemutus verdict (penghubung Q
 - Test case: `agents/shared/standards/testcase.md`
 - Status, verdict & evidence: `agents/shared/standards/status-verdict-evidence.md`
 - Modul API (rancangan): `agents/shared/standards/api-module-design.md`
+- Strategi eksekusi: `agents/shared/standards/execution-plan.md`
+- Kontrak & penamaan artefak (Tool A ↔ Tool B): `agents/shared/standards/artifacts.md`
 - Log keputusan berstatus: `agents/shared/DECISIONS.md` (setiap perubahan aturan = satu entri + perubahan di satu tempat)

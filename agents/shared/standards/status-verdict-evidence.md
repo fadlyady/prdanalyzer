@@ -23,7 +23,7 @@ Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta
 1. **NO-GO**: ada `FAILED (product)` pada P1/P2, atau risiko Critical/High tanpa satu pun TC `PASSED` dalam scope.
 2. **CONDITIONAL GO**: tanpa kondisi NO-GO, tetapi ada `FAILED (product)` P3/P4, atau `LOW CONFIDENCE`/`PARTIAL`/`BLOCKED`
    pada P1/P2 — masing-masing dengan mitigasi tertulis dan pemilik.
-3. **GO**: tanpa kondisi di atas dan exit criteria `03-plan.md` terpenuhi.
+3. **GO**: tanpa kondisi di atas dan exit criteria `03-execution-plan` terpenuhi.
 4. Persentase (mis. weighted risk coverage, bobot 4/3/2/1) hanya dari TC yang dijalankan & lulus dalam scope; data kurang
    → `INSUFFICIENT DATA`, bukan angka default.
 5. Verdict rilis keseluruhan hanya bila gabungan scope semua run menutup semua layer AC P1/P2 yang dideklarasikan analisa.
@@ -47,7 +47,7 @@ verdict, menulis `report_data.json`, laporan `reports/Report_<run>_REVIEWED.docx
 
 | File | Isi |
 | --- | --- |
-| `run_meta.json` | alias, environment, build/versi, versi `02-testcases.md` & `03-plan.md`, eksekutor, mode mutasi, waktu |
+| `run_meta.json` | alias, environment, build/versi, versi `02-testcases.md` & `03-execution-plan`, eksekutor, mode mutasi, waktu |
 | `run_results.json` | per TC per layer: status, confidence, failure_category, alasan, capture, daftar evidence |
 | `actions.jsonl` | jejak aksi & assertion |
 | evidence per layer | UI: screenshot sebelum mutasi, sesudah assertion, saat gagal (+ video P1); API: ringkasan request/response termasking; DB: query read-only, parameter, waktu, hasil termasking, expected vs actual; log saat gagal |
