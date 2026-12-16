@@ -90,4 +90,4 @@ Format Excel **tidak** ditulis di standar ini. Kolom, urutan, nama, domain nilai
 
 ## 6. Kalimat runner-ready (runner CLI legacy)
 
-Dipindah ke `agents/skills/browser-qa-execution/references/runner-cli-sentences.md` (hanya untuk runner CLI lama tanpa plan).
+Dipindah ke `agents/_archive/browser-qa-execution-legacy/runner-cli-sentences.md` (arsip; hanya untuk runner CLI lama tanpa plan).
