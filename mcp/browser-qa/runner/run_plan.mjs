@@ -79,16 +79,27 @@ function targetArgs(t) {
   return { target: t };
 }
 
-/** Langkah manual QA (mis. membaca OTP dari WhatsApp lalu mengetiknya). Tanpa terminal interaktif = tidak bisa -> BLOCKED. */
+/** Langkah manual QA (mis. membaca OTP lalu mengetiknya). Jawaban QA: Enter = selesai tanpa catatan; teks = catatan (TC maks.
+ *  LOW CONFIDENCE); "gagal <alasan>" = hasil langkah manual tidak sesuai (TC FAILED). Tanpa terminal interaktif -> BLOCKED. */
+function manualAnswer(ans, text) {
+  const a = String(ans || '').trim();
+  if (/^(gagal|fail|x)\b/i.test(a)) return { ok: false, failedByQa: true, reason: `QA menyatakan gagal pada langkah manual "${text}": ${a.replace(/^(gagal|fail|x)\b[:\s]*/i, '') || '-'}` };
+  return { ok: true, note: a };
+}
 async function askManual(text) {
-  if (SELFTEST && process.env.FAKE_MANUAL_CONFIRM) return process.env.FAKE_MANUAL_CONFIRM === '1' ? { ok: true } : { ok: false, reason: `manual QA tidak dikonfirmasi: ${text}` };
+  if (SELFTEST && process.env.FAKE_MANUAL_CONFIRM) {
+    const f = process.env.FAKE_MANUAL_CONFIRM;
+    return f === '0' ? { ok: false, reason: `manual QA tidak dikonfirmasi: ${text}` } : manualAnswer(f === '1' ? '' : f, text);
+  }
   if (!process.stdin.isTTY) return { ok: false, reason: `butuh aksi manual QA (jalankan runner di terminal interaktif): ${text}` };
   const { createInterface } = await import('node:readline/promises');
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   process.stdout.write('\x07');
   const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 300000);
-  try { await rl.question(`\n  >>> AKSI MANUAL QA: ${text}\n  >>> Tekan Enter jika sudah... `, { signal: ac.signal }); return { ok: true }; }
-  catch { return { ok: false, reason: `manual QA tidak dikonfirmasi dalam 5 menit: ${text}` }; }
+  try {
+    const ans = await rl.question(`\n  >>> AKSI MANUAL QA: ${text}\n  >>> Enter = selesai sesuai harapan | ketik catatan bila ada yang janggal | "gagal <alasan>" bila tidak sesuai: `, { signal: ac.signal });
+    return manualAnswer(ans, text);
+  } catch { return { ok: false, reason: `manual QA tidak dikonfirmasi dalam 5 menit: ${text}` }; }
   finally { clearTimeout(tm); rl.close(); }
 }
 
@@ -146,7 +157,7 @@ async function runCase(tc, kind) {
   }
   log(`\n### ${tc.id} — ${res.title}`);
   const ctx = { page: entry };
-  let fail = null; let asserted = 0; const partial = []; const notes = []; const manual = [];
+  let fail = null; let asserted = 0; const partial = []; const notes = []; const manual = []; const manualNotes = []; let assertedAfterManual = 0;
   let mutBlockedAt = null; let mutExecuted = false;
   for (const s of tc.steps || []) {
     if (STOP_BY_USER) break;
@@ -155,8 +166,8 @@ async function runCase(tc, kind) {
       if (mutBlockedAt) { notes.push(`Langkah manual ${s.id} dilewati: mutasi ${mutBlockedAt} diblokir`); log(`  skip ${s.id} (manual; mutasi ${mutBlockedAt} diblokir)`); continue; }
       const m = await askManual(s.manual);
       res.steps.push({ id: s.id, desc: s.manual, ok: m.ok, detail: m.ok ? 'manual QA -> selesai' : m.reason });
-      if (!m.ok) { log(`  FAIL ${s.id} manual :: ${m.reason}`); fail = { kind: 'manual', status: 'MANUAL_NOT_DONE', reason: m.reason, step: s.id }; break; }
-      manual.push(s.id); log(`  man  ${s.id} ${s.manual}`);
+      if (!m.ok) { log(`  FAIL ${s.id} manual :: ${m.reason}`); fail = m.failedByQa ? { kind: 'assert', status: 'FAILED', reason: m.reason, step: s.id, manualFail: true } : { kind: 'manual', status: 'MANUAL_NOT_DONE', reason: m.reason, step: s.id }; break; }
+      manual.push(s.id); if (m.note) manualNotes.push(`${s.id}: ${m.note}`); assertedAfterManual = 0; log(`  man  ${s.id} ${s.manual}${m.note ? ` (catatan: ${m.note})` : ''}`);
       if (!s.action || s.action === 'TODO') continue;
     }
     let r;
@@ -164,7 +175,7 @@ async function runCase(tc, kind) {
     catch (e) { r = { ok: false, fail: { kind: 'exception', status: 'ERROR', reason: e.message, target: s.target, page: ctx.page }, detail: `ERROR ${e.message}` }; }
     res.steps.push({ id: s.id, desc: s.desc, ok: r.ok, detail: r.detail });
     if (r.evidence) res.evidence.push(r.evidence);
-    asserted += r.asserted || 0;
+    asserted += r.asserted || 0; assertedAfterManual += r.asserted || 0;
     if (r.note) notes.push(r.note);
     if (r.stop) { log(`  STOP ${s.id} ${s.desc || ''} :: ${r.detail}`); fail = { kind: 'action', status: 'STOPPED_BY_USER', reason: r.detail }; break; }
     if (r.ok) {
@@ -183,7 +194,7 @@ async function runCase(tc, kind) {
     // SESSION_LOST ditangani di bawah
   }
   if (fail) {
-    const cat = fail.status === 'STOPPED_BY_USER' ? 'guard' : (SESSION_LOST || fail.kind === 'manual' ? 'environment' : TRIAGE.classify(fail, REG));
+    const cat = fail.status === 'STOPPED_BY_USER' ? 'guard' : fail.manualFail ? 'product' : (SESSION_LOST || fail.kind === 'manual' ? 'environment' : TRIAGE.classify(fail, REG));
     res.triage = { category: cat, step: fail.step || '-', target: fail.target || null, page: TRIAGE.pageKey(fail.page) || entry, reason: String(fail.reason || fail.status || '').slice(0, 300) };
     res.failure_category = TRIAGE.ENUM[cat];
     res.status = TRIAGE.STATUS[cat] || 'BLOCKED';
@@ -195,8 +206,10 @@ async function runCase(tc, kind) {
     res.status = 'PARTIAL TEST WITH REASON'; res.notes.push(`Partial: ${partial.join('; ')}`);
   } else if (!asserted && kind === 'tc') {
     res.status = 'PASSED (LOW CONFIDENCE)'; res.notes.push('Tidak ada assertion (check) di plan untuk TC ini — hasil tidak terbukti otomatis.');
-  } else if (manual.length && kind === 'tc') {
-    res.status = 'PASSED (LOW CONFIDENCE)'; // executor-contract §5: TC dengan langkah manual maksimal LOW CONFIDENCE
+  } else if (manual.length && kind === 'tc' && (manualNotes.length || !assertedAfterManual)) {
+    // executor-contract §5 (D-048): manual + asersi otomatis sesudahnya tanpa catatan QA = PASSED; ada catatan / tanpa asersi sesudahnya = LOW
+    res.status = 'PASSED (LOW CONFIDENCE)';
+    res.notes.push(manualNotes.length ? `Catatan QA pada langkah manual: ${manualNotes.join('; ')}` : 'Hasil langkah manual tidak diverifikasi otomatis sesudahnya (tambahkan check setelah langkah manual).');
   } else res.status = 'PASSED';
   if (manual.length) res.notes.push(`Langkah dilakukan MANUAL oleh QA: ${manual.join(', ')}`);
   if (mutBlockedAt) res.mutation_blocked = mutBlockedAt;

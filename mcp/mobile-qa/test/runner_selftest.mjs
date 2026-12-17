@@ -36,7 +36,7 @@ const run = (extraEnv, ts) => spawnSync('node', [path.join(here, '../runner/run_
 const read = ts => JSON.parse(fs.readFileSync(path.join(F, 'runs', `run_mobdemo_${ts}`, 'report_data.json'), 'utf8'));
 const r1 = run({ FAKE_MANUAL_CONFIRM: '1' }, '20261127_010101'); const d = read('20261127_010101'); const st = Object.fromEntries(d.roles.agent.map(x => [x.id, x]));
 ok(st['MOB-OK-001'].status === 'PASSED', 'runner: TC lolos -> PASSED');
-ok(st['MOB-MAN-001'].status === 'PASSED (LOW CONFIDENCE)' && /MANUAL/.test(st['MOB-MAN-001'].notes), 'runner: langkah manual QA -> maks. LOW CONFIDENCE + catatan');
+ok(st['MOB-MAN-001'].status === 'PASSED' && /MANUAL/.test(st['MOB-MAN-001'].notes), 'runner: manual tanpa catatan QA + asersi sesudahnya -> PASSED (D-048)');
 ok(st['MOB-NA-001'].status === 'PASSED (LOW CONFIDENCE)' && /tanpa assertion/.test(st['MOB-NA-001'].notes), 'runner: Expected [UI] tanpa assertion -> LOW CONFIDENCE');
 ok(st['MOB-MB-001'].status === 'PARTIAL TEST WITH REASON' && /dilewati: mutasi/.test(String(st['MOB-MB-001'].notes)) && /tidak bisa diteruskan/.test(String(st['MOB-MB-001'].notes)), 'runner: mutasi diblokir -> manual dilewati, kegagalan sesudahnya PARTIAL (bukan FAILED)');
 ok(st['MOB-DB-001'].status === 'PASSED' && /NOT IN SCOPE/.test(st['MOB-DB-001'].notes), 'runner: layer DB -> NOT IN SCOPE dicatat, status UI tidak turun');
@@ -48,7 +48,7 @@ ok(st['MOB-FAIL-001'].status === 'FAILED' && st['MOB-FAIL-001'].suggested_catego
 ok(st['MOB-CRASH-001'].status === 'BLOCKED' && st['MOB-AFTER-001'].status === 'BLOCKED', 'runner: sesi/device putus -> TC itu & sisanya BLOCKED');
 ok(st['MOB-B-001'].status === 'BLOCKED' && st['MOB-O-001'].status === 'NOT IN SCOPE', 'runner: plan.blocked -> BLOCKED, role lain -> NOT IN SCOPE');
 ok(d.run_role === 'agent' && d.run_tag === 'QAAUTO-T1' && d.plan && d.plan.approved_by === 'qa', 'runner: laporan memuat role, TAG, plan & penyetuju');
-ok(d.summary.not_in_scope === 1 && d.summary.passed_low === 2, 'runner: ringkasan memuat LOW & NOT IN SCOPE');
+ok(d.summary.not_in_scope === 1 && d.summary.passed_low === 1, 'runner: ringkasan memuat LOW & NOT IN SCOPE (manual+asersi = PASSED, D-048)');
 const r0 = run({}, '20261127_000500'); const d0 = read('20261127_000500');
 ok(Object.fromEntries(d0.roles.agent.map(x => [x.id, x]))['MOB-MAN-001'].status === 'BLOCKED', 'runner: langkah manual tanpa QA di terminal -> BLOCKED (tidak dijalankan)');
 const r2 = run({ FAKE_PLAN_REJECT: '1' }, '20261127_020202'); const d2 = read('20261127_020202');

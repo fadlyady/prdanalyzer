@@ -73,7 +73,7 @@ Parser TC mobile: `python3 agents/skills/mobile-qa-execution/scripts/parse_mobil
   kecuali sandbox; logout hanya bila eksplisit. Teardown di akhir run, ringkasan ledger di laporan.
 - **Build:** hanya package staging di allowlist; tidak pernah downgrade; production tidak pernah diuji.
 - **Status:** BLOCKED = tidak dijalankan/tidak selesai; FAILED = dijalankan dan tidak sesuai. LOW confidence pada langkah yang
-  diuji → maksimal `PASSED (LOW CONFIDENCE)`. Layer tidak dipilih = NOT IN SCOPE. iOS di fase 1 = `SKIP WITH REASON`.
+  diuji → maksimal `PASSED (LOW CONFIDENCE)`. Langkah manual: lihat executor-contract §5 (D-048). Layer tidak dipilih = NOT IN SCOPE. iOS di fase 1 = `SKIP WITH REASON`.
 - **Knowledge per package.** Satu folder = satu package; knowledge app lain tidak dipakai. Selector `stale` diverifikasi ulang.
 - **Rahasia & engine.** Password diketik server; nilai `.secrets` tidak dibaca AI. Kode `mcp/*/src/**` tidak diubah dalam sesi run.
 - **Pasca run wajib** `qa_close_app` (juga saat dihentikan): rekaman berhenti, setting device dipulihkan.

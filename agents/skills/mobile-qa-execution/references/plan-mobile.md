@@ -37,7 +37,8 @@ Prinsip:
 - Langkah persiapan/navigasi bertanda `setup: true` yang LOW tidak menurunkan status bila hasilnya dibuktikan assertion HIGH
   sesudahnya (tetap dicatat di notes).
 - Langkah `expectNoGuard: true` gagal bila memicu guard event (app keluar ke launcher).
-- Langkah di luar app (`{"manual": "instruksi"}`) → runner berhenti, QA mengerjakan, tekan Enter; hasil maksimal LOW.
+- Langkah di luar app (`{"manual": "instruksi"}`) → runner berhenti, QA mengerjakan lalu Enter (atau ketik catatan / `gagal <alasan>`).
+  Tanpa catatan + ada asersi sesudahnya → PASSED; selain itu maks. LOW (`agents/shared/standards/executor-contract.md` §5, D-048).
 
 ## Field plan tambahan
 

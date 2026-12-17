@@ -118,8 +118,14 @@ run({ FAKE_MANUAL_CONFIRM: '1' }, '20261201_101010', [], mpf);
 const mres = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_101010', 'runner_results.json'), 'utf8')).testcases.map(x => [x.id, x]));
 ok(mres['WEB-MB-001'].status === 'PARTIAL TEST WITH REASON' && /dilewati: mutasi S1/.test(mres['WEB-MB-001'].notes.join(' ')) && /bergantung|diteruskan/.test(mres['WEB-MB-001'].notes.join(' ')),
   'runner web: mutasi diblokir -> langkah manual dilewati, kegagalan sesudahnya = PARTIAL (bukan FAILED/BLOCKED)');
-ok(mres['WEB-MAN-001'].status === 'PASSED (LOW CONFIDENCE)' && /MANUAL/.test(mres['WEB-MAN-001'].notes.join(' ')), 'runner web: langkah manual dikonfirmasi QA -> dijalankan, status maksimal LOW CONFIDENCE');
-const after = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).slice(before);
+ok(mres['WEB-MAN-001'].status === 'PASSED' && /MANUAL/.test(mres['WEB-MAN-001'].notes.join(' ')), 'runner web: manual tanpa catatan QA + check sesudahnya -> PASSED (D-048)');
+run({ FAKE_MANUAL_CONFIRM: 'OTP masuk terlambat 2 menit' }, '20261201_121212', ['--only', 'WEB-MAN-001'], mpf);
+const mN = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_121212', 'runner_results.json'), 'utf8')).testcases.find(x => x.id === 'WEB-MAN-001');
+ok(mN.status === 'PASSED (LOW CONFIDENCE)' && /Catatan QA/.test(mN.notes.join(' ')), 'runner web: QA memberi catatan di langkah manual -> LOW CONFIDENCE + catatan');
+run({ FAKE_MANUAL_CONFIRM: 'gagal OTP tidak terkirim' }, '20261201_131313', ['--only', 'WEB-MAN-001'], mpf);
+const mF = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_131313', 'runner_results.json'), 'utf8')).testcases.find(x => x.id === 'WEB-MAN-001');
+ok(mF.status === 'FAILED' && mF.failure_category === 'product' && /OTP tidak terkirim/.test(mF.notes.join(' ')), 'runner web: QA menjawab "gagal" -> FAILED [product] dengan alasan');
+const after = fs.readFileSync(path.join(F, 'runs', 'resource_usage.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).slice(before).filter(u => /101010/.test(u.run || ''));
 ok(after.length === 1 && after[0].tc === 'WEB-MAN-001', 'runner web: TC yang mutasi pertamanya diblokir tidak memakai kuota');
 ok(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_101010', 'fake_calls.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l)).some(c => c.tool === 'login' && c.usernameSelector === 'input:not([type=password]):visible'), 'runner web: selector form login dari plan.login diteruskan ke qa_login_role');
 run({}, '20261201_111111', ['--only', 'WEB-MAN-001'], mpf);
