@@ -22,6 +22,8 @@ Sumber tunggal aturan inti. File klien (`CLAUDE.md`, `AGENTS.md`, aturan Antigra
   `npm run qa:run:web|qa:run:mobile`. Tidak ada Playwright/CDP/adb/Appium/psql langsung, tidak ada `curl` yang mengubah data.
 - Jangan mengubah kode engine guard (`mcp/*/src/**`) dalam sesi yang sama dengan run pengujian.
 - Jangan menulis nama aplikasi, host, package, akun, atau data orang asli di artefak; pakai alias (`APP_X`, `{{role:x}}`, `{{data.x}}`).
+- **Agnostik:** pengetahuan khusus aplikasi (selector, login, kuota, kata kunci) disimpan di `projects/<slug>/` (lokal),
+  bukan di kode/skill/standar. Guard pre-commit menolak identitas project (dari `project.yaml`) di file yang di-commit.
 - Jangan menebak selector, endpoint, tabel, atau menu. Yang belum ada = BLOCKED / `[PENDING Q-xx]`.
 
 ## Status & verdict

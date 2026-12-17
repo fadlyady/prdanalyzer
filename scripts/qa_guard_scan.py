@@ -4,7 +4,9 @@ QA Guard Scan — penjaga commit agnostik (P8 Pondasi Workflow).
 
 Menolak commit yang memuat:
   1. Nilai rahasia: setiap nilai di .env, .secrets/*.env, mcp/database-qa/.env.docker
-  2. Istilah terlarang lokal: .secrets/denylist.txt (identitas aplikasi/organisasi/data uji)
+  2. Istilah terlarang lokal: .secrets/denylist.txt (identitas aplikasi/organisasi/data uji) dan identitas setiap project
+     lokal yang dibaca otomatis dari projects/<slug>/project.yaml (slug, display_name, live_app, detect_keywords yang memuat
+     nama produk atau package) — penjaga agnostik: kode/skill/standar yang di-commit tidak boleh menyebut aplikasi tertentu
   3. Pola rahasia umum: private key, token cloud, JWT, password berisi nilai
   4. Email dengan domain di luar allowlist contoh
   5. Path terlarang: rahasia, profil aplikasi, artefak kerja, evidence, build
@@ -106,6 +108,41 @@ def read_denylist():
         return []
     return [l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')]
 
+COMMON_WORDS = {'customer', 'dashboard', 'admin', 'portal', 'mobile', 'service', 'simulasi', 'chat', 'apps', 'aplikasi', 'website',
+                'store', 'shop', 'seller', 'merchant', 'partner', 'internal', 'staging', 'project', 'produk', 'sample', 'contoh'}
+
+
+def read_project_identity():
+    """Istilah identitas project lokal dari projects/*/project.yaml (selain _template): slug, display_name, live_app,
+    detect_keywords yang memuat package (ada titik) atau token khas nama produk (≥5 huruf, bukan kata umum)."""
+    terms = set()
+    base = os.path.join(ROOT, 'projects')
+    for slug in (sorted(os.listdir(base)) if os.path.isdir(base) else []):
+        f = os.path.join(base, slug, 'project.yaml')
+        if slug.startswith(('_', '.')) or not os.path.isfile(f):
+            continue
+        try:
+            import yaml
+            y = yaml.safe_load(open(f, encoding='utf-8')) or {}
+        except Exception:  # noqa: BLE001
+            continue
+        name = str(y.get('display_name') or '').strip()
+        for v in (y.get('slug') or slug, name):
+            if v and len(v) >= 5 and not v.startswith('<'):
+                terms.add(str(v).lower())
+        ident = {w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9]{4,}', f'{name} {slug}') if w.lower() not in COMMON_WORDS}
+        ident = {w for w in ident if not any(w != o and o in w for o in ident)} or ident  # buang gabungan (slug) bila tokennya ada
+        for s in (y.get('surfaces') or {}).values():
+            if isinstance(s, dict) and s.get('live_app'):
+                terms.add(str(s['live_app']).lower())
+        for k in y.get('detect_keywords') or []:
+            k = str(k).strip().lower()
+            if '.' in k or any(re.search(r'\b' + re.escape(w) + r'\b', k) for w in ident):
+                terms.add(k)
+        terms |= {w for w in ident if re.search(r'\b' + re.escape(w) + r'\b', ' '.join(map(str, y.get('detect_keywords') or [])).lower())}
+    return sorted(terms)
+
+
 def read_work_testdata():
     """Nilai dalam kutip dari TC lokal (projects/*/features/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
     Dipakai sebagai PERINGATAN (tidak menolak commit) karena sebagian bisa berupa kata UI generik."""
@@ -159,7 +196,7 @@ def content_of(path, staged):
 def main(args):
     staged = '--staged' in args
     files = file_list(args)
-    secrets, deny = secret_matchers(read_env_values()), read_denylist()
+    secrets, deny = secret_matchers(read_env_values()), read_denylist() + read_project_identity()
     findings = []
     for f in files:
         rel = f.replace('\\', '/')
