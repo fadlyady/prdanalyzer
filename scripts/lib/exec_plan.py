@@ -190,7 +190,7 @@ def usage_in_period(ledger, kinds, now):
 
 def read_ledger(fdir):
     """Pemakaian sumber daya untuk SEMUA fitur di project yang sama: kuota berlaku per akun, bukan per fitur
-    (mis. wd-otp-2fa web, wd-otp-2fa-mobile, dan salinan retrofit memakai akun & kuota yang sama). Ditulis per fitur."""
+    (mis. fitur web, fitur mobile, dan salinan retrofit yang memakai akun & kuota yang sama). Ditulis per fitur."""
     feats = os.path.dirname(os.path.abspath(fdir))
     files = sorted(glob.glob(os.path.join(feats, '*', 'runs', 'resource_usage.jsonl')))
     own = os.path.join(fdir, 'runs', 'resource_usage.jsonl')

@@ -23,7 +23,7 @@ yang dioper lewat chat.
 
 ## 2. Penamaan (D-028, K5)
 
-Nama file artefak di folder fitur: `<prefix>_<fitur>_<nama dasar>`, mis. `customerdashboard_wd-otp-2fa_02-testcases.xlsx`.
+Nama file artefak di folder fitur: `<prefix>_<fitur>_<nama dasar>`, mis. `tokoku_checkout_02-testcases.xlsx`.
 
 - `<prefix>` = `project.yaml › file_prefix`, kosong = slug folder project.
 - Pola diatur sekali di `scripts/lib/qa-paths.json › artifact_pattern`; skrip memakai `qa_paths.artifact(feature_dir, kunci)`.
