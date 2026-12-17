@@ -24,7 +24,7 @@ for t in scripts/lib/guard_selftest.py scripts/hooks/hook_selftest.py; do [ -f "
 run "cd mcp/browser-qa && node test/selftest.mjs && node test/contract_selftest.mjs && node test/runner_selftest.mjs"
 run "cd mcp/mobile-qa && node test/selftest.mjs && node test/runner_selftest.mjs"
 [ -f scripts/qa_client_setup.py ] && run python3 scripts/qa_client_setup.py --check
-CHANGED="$(find . -newer "$MARK" -type f -not -path './.git/*' -not -path '*/node_modules/*' -not -path '*/__pycache__/*' | head -20)"
+CHANGED="$(find . -newer "$MARK" -type f -not -path './.git/*' -not -path '*/node_modules/*' -not -path '*/__pycache__/*' -not -name '.DS_Store' | head -20)"
 rm -f "$MARK"
 if [ -n "$CHANGED" ]; then echo "!! Selftest menulis ke repo (harus ke QA_DATA_ROOT sementara):"; echo "$CHANGED"; FAILED=1; fi
 [ "$FAILED" = 0 ] && echo "SELFTEST OK — semua lulus, repo tidak berubah." || echo "SELFTEST GAGAL"

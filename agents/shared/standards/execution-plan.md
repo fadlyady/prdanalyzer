@@ -12,6 +12,7 @@ Strategi eksekusi diputuskan saat desain test case (Tool A) dan dipakai apa adan
 | `Mode` | `auto` · `semi` (ada langkah manual, mis. membaca OTP) · `manual` (dikerjakan QA lewat lembar manual, tidak masuk plan runner — termasuk langkah yang mengubah/mengirim ulang request) | AI |
 | `Setup group` | `SG-xx <ringkas>`: TC dengan precondition/data/halaman yang sama | AI |
 | `Resources` | `<jenis>:<n>@<akun atau role>` dipisah `;`, mis. `otp:1@owner_vip; wd:1@owner_vip`. Hitung **setiap** submit yang memakai kuota, termasuk persiapan state; langkahnya diberi penanda `[USES:<jenis>]` (dicek `qa_tc_selfcheck.py`) | AI, mengacu `projects/<slug>/resources.yaml` |
+| `Chain` | rantai state opsional `<nama> · <n>`: TC ke-n membutuhkan state yang dibentuk TC ke-(n−1) (mis. saldo/akumulasi tertentu). Dijadwalkan berurutan tanpa disela, satu wave & satu hari; di runner anggota berikutnya BLOCKED bila anggota sebelumnya tidak PASSED (D-049). Bukan pengganti `Depends on` (lintas role/run) | AI |
 | `Window` | jendela waktu opsional, mis. `00:00–00:15 WIB` | AI |
 | `Eksekusi` | `W1 · #012 · 6 mnt · hari 2` (wave · urutan · estimasi · hari jadwal) | **skrip**, jangan diisi manual |
 

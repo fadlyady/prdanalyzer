@@ -131,5 +131,15 @@ ok(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_101010', 'fake_call
 run({}, '20261201_111111', ['--only', 'WEB-MAN-001'], mpf);
 const mres2 = JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webman_20261201_111111', 'runner_results.json'), 'utf8')).testcases.find(x => x.id === 'WEB-MAN-001');
 ok(mres2.status === 'BLOCKED' && mres2.triage.category === 'environment', 'runner web: langkah manual tanpa terminal interaktif -> BLOCKED [environment], bukan FAILED');
+// ---- rantai state (D-049) ----
+const chPlan = { ...plan, feature: 'webchain', blocked: [], not_in_scope: [], testcases: [
+  tc('WEB-CH-001', [nav('N', '/a'), click('S1', 'Simpan', ck('FAILME'))], { chain: { name: 'S1', pos: 1 } }),
+  tc('WEB-CH-002', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))], { chain: { name: 'S1', pos: 2 } }),
+  tc('WEB-CH-003', [nav('N', '/a'), click('S1', 'Simpan', ck('ok'))])] };
+const chpf = path.join(F, 'plans', 'webchain.web.owner.plan.json'); fs.writeFileSync(chpf, JSON.stringify(chPlan));
+run({}, '20261201_141414', [], chpf);
+const chr = Object.fromEntries(JSON.parse(fs.readFileSync(path.join(F, 'runs', 'run_webchain_20261201_141414', 'runner_results.json'), 'utf8')).testcases.map(x => [x.id, x]));
+ok(chr['WEB-CH-001'].status === 'FAILED' && chr['WEB-CH-002'].status === 'BLOCKED' && /rantai state "S1" terputus/.test(chr['WEB-CH-002'].notes.join(' ')) && chr['WEB-CH-003'].status === 'PASSED',
+  'runner web: anggota rantai sebelumnya gagal -> anggota berikutnya BLOCKED [data], TC lain tetap jalan');
 fs.rmSync(P, { recursive: true, force: true });
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

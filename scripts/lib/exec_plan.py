@@ -6,7 +6,7 @@ import glob, heapq, json, math, os, re, statistics
 from datetime import datetime, timedelta
 
 from exec_class import CLASSES, WAVE, declared, exec_class, integration_of, priority, tc_type
-from tc_parser import depends_of, not_ready_reason, roles_of
+from tc_parser import chain_of, depends_of, not_ready_reason, roles_of
 
 DEFAULT_COEF = {'prep': 2, 'group_prep': 5, 'step': 0.75, 'expected': 0.5, 'manual_step': 2, 'mutation': 1,
                 'role_switch': 3, 'day_minutes': 360}
@@ -249,6 +249,23 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
             for n in o.get('needed_by') or []:
                 if c in by_id and n in by_id and n not in deps[c]:
                     deps[c].append(n); why_dep[(c, n)] = f"status akun {o.get('account')} \"{o.get('state')}\" dipakai {n} lebih dulu"
+    # rantai state (D-049): anggota ke-n bergantung pada anggota sebelumnya; dijalankan berurutan tanpa disela, satu hari
+    chains = {}
+    for t in tcs:
+        c = chain_of(t)
+        if c:
+            chains.setdefault(c[0], []).append((c[1], t['id']))
+    chain_pos = {}
+    for name, mem in chains.items():
+        mem.sort()
+        if len(mem) < 2:
+            P.warnings.append(f"Rantai {name} hanya punya 1 anggota ({mem[0][1]}) — periksa field Chain.")
+        for k, (pos, tid) in enumerate(mem):
+            chain_pos[tid] = (name, pos, k)
+            if k:
+                prev = mem[k - 1][1]
+                if prev not in deps[tid]:
+                    deps[tid].append(prev); why_dep[(tid, prev)] = f'rantai state {name}'
     for t in tcs:
         for x in deps[t['id']]:
             if cls.get(t['id']) == 'smoke' and x in cls and cls[x] != 'smoke':
@@ -284,6 +301,13 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
                                     + (f" — {why_dep[(t['id'], x)]}" if (t['id'], x) in why_dep else ''))
                     wave[t['id']] = wave[x]; changed = True
 
+    for name, mem in chains.items():
+        top = max(wave[tid] for _, tid in mem)
+        for _, tid in mem:
+            if wave[tid] != top:
+                P.shifts.append(f"{tid}: {wave[tid]} → {top} karena rantai state {name} dijalankan utuh dalam satu wave")
+                wave[tid] = top
+
     # 3. baris per platform × role
     rows = []
     for t in tcs:
@@ -297,6 +321,7 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
                              'priority': priority(t) or 'P3', 'type': tc_type(t) or '', 'mode': (t.get('mode') or '').lower() or ('semi' if manual_steps(t) else 'auto'),
                              'integrasi': integration_of(t) or '—', 'setup_group': (t.get('setup_group') or '').strip() or '—',
                              'resources': t.get('resources') or '', 'window': (t.get('window') or '').strip(),
+                             'chain': (f"{chain_pos[t['id']][0]} · {chain_pos[t['id']][1]}" if t['id'] in chain_pos else ''),
                              'depends': deps[t['id']], 'not_ready': not_ready_reason(t, pf) or (f'akun role {role} belum ada di project.yaml' if acc == 'BELUM-ADA-AKUN' else None), 'tc': t})
     if not rows:
         P.warnings.append('Tidak ada TC untuk platform yang dipilih.')
@@ -306,8 +331,21 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
     sess_rank = {}
     for r in sorted(rows, key=lambda r: (r['platform'], PRIO_RANK.get(r['priority'], 3), r['role'])):
         sess_rank.setdefault((r['wave'], r['session']), len(sess_rank))
-    key = lambda r: (WAVES.index(r['wave']), sess_rank[(r['wave'], r['session'])], r['setup_group'] == '—', r['setup_group'],
-                     PRIO_RANK.get(r['priority'], 3), r['id'])
+    base_key = lambda r: (WAVES.index(r['wave']), sess_rank[(r['wave'], r['session'])], r['setup_group'] == '—', r['setup_group'],
+                          PRIO_RANK.get(r['priority'], 3), r['id'])
+    head_row = {}
+    for r in rows:
+        cp = chain_pos.get(r['id'])
+        if cp and cp[2] == 0:
+            head_row[(cp[0], r['session'])] = r
+    def key(r):
+        cp = chain_pos.get(r['id'])
+        h = head_row.get((cp[0], r['session'])) if cp else None
+        return base_key(h) + (cp[2],) if h is not None else base_key(r) + (0,)
+    for name, mem in chains.items():
+        sess = {r['session'] for r in rows if r['id'] in {tid for _, tid in mem}}
+        if len(sess) > 1:
+            P.warnings.append(f"Rantai {name} melintasi sesi berbeda ({', '.join(sorted(sess))}) — rantai hanya dijamin berurutan dalam satu sesi platform × role.")
     ordered, done = [], set()
     rows_of = {}
     for i, r in enumerate(rows):
@@ -357,15 +395,29 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
         while progress:
             progress = False
             for r in list(pending):
-                if any(k not in placed for k in r['_dep_keys']):
+                if r not in pending:
+                    continue
+                cp = chain_pos.get(r['id'])
+                if cp and cp[2] > 0 and any(p is not r and chain_pos.get(p['id'], (None,))[0] == cp[0] and p['session'] == r['session'] for p in pending if chain_pos.get(p['id'], (None, 0, 9))[2] < cp[2]):
+                    continue  # anggota rantai ditempatkan bersama kepala rantainya
+                block = [r]
+                if cp and cp[2] == 0:
+                    block += sorted([p for p in pending if p is not r and chain_pos.get(p['id'], (None,))[0] == cp[0] and p['session'] == r['session']],
+                                    key=lambda p: chain_pos[p['id']][2])
+                inside = {(b['id'], b['platform']) for b in block}
+                if any(k not in placed and k not in inside for b in block for k in b['_dep_keys']):
                     continue
                 if r['wave'] != 'W0' and any(p['wave'] == 'W0' for p in pending):
                     continue
                 need = []
-                for k, n, who in parse_resources(r['resources']):
-                    acc = account_for(who, r['platform'], project) if who else r['account']
-                    need.append((k, n, acc))
-                over = [(k, acc) for k, n, acc in need if (kinds.get(k) or {}).get('quota_per_day') is not None
+                for b in block:
+                    for k, n, who in parse_resources(b['resources']):
+                        acc = account_for(who, b['platform'], project) if who else b['account']
+                        need.append((k, n, acc))
+                agg = {}
+                for k, n, acc in need:
+                    agg[(k, acc)] = agg.get((k, acc), 0) + n
+                over = [(k, acc) for (k, acc), n in agg.items() if (kinds.get(k) or {}).get('quota_per_day') is not None
                         and use.get((k, acc), 0) + n > float(kinds[k]['quota_per_day'])]
                 wait = sum(float((kinds.get(k) or {}).get('cooldown_min') or 0) for k, n, acc in need if (k, acc) in last_use)
                 if over:
@@ -374,16 +426,19 @@ def build(tcs, project=None, resources=None, analysis_text='', layers=LAYERS, pl
                                         + ', '.join(f"{k}@{a}" for k, a in over) + ' habis')
                         r['_over_noted'] = True
                     continue
-                if minutes > 0 and minutes + r['est'] + wait > coef['day_minutes']:
+                blk_est = sum(b['est'] for b in block)
+                if minutes > 0 and minutes + blk_est + wait > coef['day_minutes']:
                     continue
-                seq += 1; minutes += r['est'] + wait
-                r.update(order=seq, day=day, wait=wait)
+                for j, b in enumerate(block):
+                    seq += 1; minutes += b['est'] + (wait if j == 0 else 0)
+                    b.update(order=seq, day=day, wait=wait if j == 0 else 0)
+                    remaining[(b['id'], b['platform'])] -= 1
+                    if remaining[(b['id'], b['platform'])] == 0:
+                        placed.add((b['id'], b['platform']))
+                    pending.remove(b)
                 for k, n, acc in need:
                     use[(k, acc)] = use.get((k, acc), 0) + n; last_use[(k, acc)] = True
-                remaining[(r['id'], r['platform'])] -= 1
-                if remaining[(r['id'], r['platform'])] == 0:
-                    placed.add((r['id'], r['platform']))
-                pending.remove(r); progress = True
+                progress = True
                 if minutes >= coef['day_minutes']:
                     break
             if minutes >= coef['day_minutes']:

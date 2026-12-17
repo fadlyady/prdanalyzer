@@ -69,4 +69,20 @@ function applyLayers(tc, res) {
   return res;
 }
 
-module.exports = { WaveGate, sortByOrder, applyLayers, GATE_CATEGORIES };
+/**
+ * Rantai state (field TC "Chain: <nama> · <n>", D-049): anggota ke-n bergantung pada state yang dibentuk anggota sebelumnya.
+ * Anggota sebelumnya tidak PASSED di run ini (atau tidak dijalankan, mis. --only) -> anggota ini BLOCKED (data), tidak dijalankan.
+ */
+function chainBlock(tc, results, planTcs) {
+  const c = tc && tc.chain; if (!c || !c.name) return null;
+  const prev = (planTcs || []).filter(x => x.chain && x.chain.name === c.name && x.chain.pos < c.pos).sort((a, b) => b.chain.pos - a.chain.pos)[0];
+  if (!prev) return null;
+  const pr = (results || []).find(r => r.id === prev.id);
+  if (pr && /^PASSED/.test(pr.status || '')) return null;
+  const why = pr ? `${prev.id} ${pr.status}` : `${prev.id} tidak dijalankan di run ini`;
+  return { id: tc.id, title: tc.title || '-', priority: tc.priority || null, status: 'BLOCKED', failure_category: 'data',
+    notes: [`Tidak dijalankan: rantai state "${c.name}" terputus (${why}) — jalankan rantai dari anggota pertama.`],
+    evidence: [], steps: [], triage: { category: 'data', step: '-', reason: `rantai ${c.name}: ${why}` }, wave: tc.wave || null };
+}
+
+module.exports = { WaveGate, sortByOrder, applyLayers, chainBlock, GATE_CATEGORIES };

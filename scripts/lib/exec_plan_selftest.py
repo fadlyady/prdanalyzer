@@ -130,6 +130,12 @@ try:
     r = run(S('qa_exec_plan.py'), 'build', fd); ok(r.returncode == 1 and 'TIDAK dibuat' in r.stdout, 'build menolak bila ada error check')
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
+# rantai state (D-049): anggota berurutan tanpa disela, wave disamakan
+_c = parse(tc(1, prio='P1', extra='- **Chain**: S500 · 2\n') + tc(2, prio='P3', extra='- **Chain**: S500 · 1\n') + tc(3, prio='P2'))
+_cp = XP.build(_c)
+_ids = [r['id'] for r in _cp.rows]
+ok(_ids.index('WEB-X-POS-001') == _ids.index('WEB-X-POS-002') + 1, f'rantai: anggota #2 langsung sesudah #1, tidak disela TC lain ({_ids})')
+ok(len({r['day'] for r in _cp.rows if r['id'] in ('WEB-X-POS-001', 'WEB-X-POS-002')}) == 1, 'rantai: satu hari')
 # TC usang tidak dijadwalkan
 _tcs = parse(tc(1) + tc(2).replace('**Status**: Ready', '**Status**: Deprecated'))
 _pl = XP.build(_tcs)

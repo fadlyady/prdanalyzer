@@ -89,6 +89,7 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
   - `Setup group`: `SG-xx <ringkas>` untuk TC dengan precondition/data/halaman sama (Est persiapan dihitung sekali).
   - `Resources`: `<jenis>:<n>@<role|akun>` sesuai `kinds` di `resources.yaml`, mis. `otp:1@owner; wd:1@owner`. Hitung setiap
     submit yang memakai kuota (termasuk persiapan state) dan tandai langkahnya `[USES:<jenis>]`.
+  - `Chain`: `<nama> · <n>` bila TC butuh state yang dibentuk TC sebelumnya dalam sesi yang sama (urutan dijaga skrip).
   - `Window`: jendela waktu bila TC bergantung jam (mis. reset harian).
 - **Estimasi tidak ditulis AI.** Est, urutan, wave, dan jadwal dihitung `qa_exec_plan.py` (rumus + kalibrasi).
 - **Excel tidak ditulis tangan.** Selalu lewat `tc_template.py export` mengikuti template repo; perubahan template tidak

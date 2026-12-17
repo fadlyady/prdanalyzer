@@ -248,7 +248,7 @@ try {
     if (ONLY && !ONLY.has(tc.id)) continue;
     if (!GATE.selected(tc)) continue;
     if (STOP_BY_USER || SESSION_LOST) break;
-    const g = GATE.before(tc);
+    const g = GATE.before(tc) || WG.chainBlock(tc, results, plan.testcases);
     if (g) { results.push(g); byId.set(g.id, g); await record(g); continue; }
     const r = WG.applyLayers(tc, await runCase(tc, 'tc')); GATE.after(tc, r); results.push(r); byId.set(r.id, r); await record(r);
   }

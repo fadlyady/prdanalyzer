@@ -17,8 +17,18 @@ KEYMAP = [
     # strategi eksekusi (standards/execution-plan.md)
     (r'^exec\s*class', 'exec_class'), (r'^integrasi', 'integrasi'), (r'^mode$', 'mode'), (r'^setup\s*group', 'setup_group'),
     (r'^resources?$|^sumber\s*daya', 'resources'), (r'^window$|^jendela', 'window'), (r'^eksekusi$', 'eksekusi'),
+    (r'^chain$|^rantai(\s*state)?$', 'chain'),
     (r'^automation$|^otomasi$', 'automation'),
 ]
+
+CHAIN_RX = re.compile(r'^\s*([\w.-]+)\s*(?:·|#|-|\s)\s*(\d+)\s*$')
+
+
+def chain_of(tc):
+    """'A500K · 1' -> ('A500K', 1); kosong/'—' -> None (D-049 rantai state)."""
+    m = CHAIN_RX.match(str(tc.get('chain') or ''))
+    return (m.group(1), int(m.group(2))) if m else None
+
 
 ID_ANY = re.compile(r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9]*')
 

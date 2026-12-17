@@ -39,7 +39,7 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
-from tc_parser import parse, roles_of, depends_of, not_ready_reason  # noqa: E402
+from tc_parser import parse, roles_of, depends_of, not_ready_reason, chain_of  # noqa: E402
 import qa_paths  # noqa: E402
 
 ACTIONS = ['navigate', 'click', 'dblclick', 'fill', 'select', 'check', 'uncheck', 'press', 'keyboard', 'upload', 'hover', 'reload', 'scroll', 'wait_for_selector']
@@ -250,6 +250,9 @@ def cmd_init(args):
                  'depends_on': depends_of(t), 'steps': steps, 'expected': t.get('expected') or []}
         if wave:
             entry['wave'] = wave; entry['order'] = order
+        ch = chain_of(t)
+        if ch:
+            entry['chain'] = {'name': ch[0], 'pos': ch[1]}  # runner mem-BLOCK anggota bila anggota sebelumnya tidak PASSED (D-049)
         if (t.get('resources') or '').strip():
             entry['resources'] = t['resources'].strip()  # dicatat runner ke runs/resource_usage.jsonl (CS-32)
         if layers_out:
