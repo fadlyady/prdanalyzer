@@ -6,7 +6,7 @@
  *   node focus.mjs                       # Beranda + Profil, kedalaman 2
  *   node focus.mjs --others              # + scan tab lain (Pesanan, Bantuan): hanya item yang cocok kata kunci WD
  *   node focus.mjs --tabs Profil --depth 1 --max-min 15
- *   node focus.mjs --tabs Profil --only "My Balance|Pengaturan"   # hanya item tingkat-1 yang cocok regex
+ *   node focus.mjs --tabs Profil --only "Saldo|Pengaturan"   # hanya item tingkat-1 yang cocok regex
  *
  * Asumsi: app staging SUDAH login di HP. Tidak me-reset app (noReset), tidak login, tidak mengetik apa pun.
  * Aturan aman:
@@ -37,7 +37,7 @@ const UDID = opt('udid', ENV.ANDROID_DEVICE_SERIAL || null);
 const TABS = opt('tabs', 'Beranda,Profil').split(',').map(s => s.trim()).filter(Boolean);
 const OTHERS = flag('others') ? ['Pesanan', 'Bantuan'].filter(t => !TABS.includes(t)) : [];
 const DEPTH = Number(opt('depth', '2'));
-const ONLY = opt('only', null) ? new RegExp(opt('only'), 'i') : null;   // filter item tingkat-1, mis. --only "My Balance|Pengaturan"
+const ONLY = opt('only', null) ? new RegExp(opt('only'), 'i') : null;   // filter item tingkat-1, mis. --only "Saldo|Pengaturan"
 const MAX_SCREENS = Number(opt('max', '160'));
 const DEADLINE = Date.now() + Number(opt('max-min', '30')) * 60000;
 if (!PKG) { console.error('MOBILE_APP_PACKAGE_STAGING belum diisi di .secrets/<QA_ACTIVE_PROFILE>.env'); process.exit(1); }

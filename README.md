@@ -34,7 +34,7 @@ projects/                         satu folder per produk — lihat projects/READ
 .secrets/<ALIAS>.env              LOKAL: URL, package, akun USER_<ROLE>_<n>, DSN DB_<FUNGSI>_*
 scripts/                          CLI inti: qa_feature (M0) · qa_readiness · qa_plan · qa_selectors · tc_export_xlsx · qa_guard_scan · ...
 scripts/lib/                      qa-paths.json · qa-env.cjs · qa_paths.py · verdict · tc_parser
-docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
+docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md (alur) · SETUP_MOBILE.md (setup Android)
 ```
 
 ## Mulai

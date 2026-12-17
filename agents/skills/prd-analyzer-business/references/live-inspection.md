@@ -8,7 +8,7 @@ dan aplikasi staging (menu, CTA, form, rute). Tidak ada data yang diubah kecuali
 | Jalur | Kapan | Catatan |
 | --- | --- | --- |
 | MCP `browser-qa-guard` mode `safe` (`qa_init_browser`, `qa_navigate`, `qa_snapshot`, `qa_read_text`, `qa_probe_targets`) | default | network guard aktif; mutasi diblokir engine |
-| Crawler menu `scripts/inspect_menu_structure.js` / `npm run browser:inspect` | menelusuri seluruh menu sekaligus | membaca URL & kredensial lewat `scripts/lib/qa-env.cjs`; pasif |
+| Crawler menu `scripts/inspect_menu_structure.js` / `npm run browser:inspect` | menelusuri seluruh menu sekaligus | membaca URL & kredensial lewat `scripts/lib/qa-env.cjs`; pasif; label khas app lewat `--popover-trigger` / `--reset-path` |
 | Probe mobile `mcp/mobile-probe/` | knowledge mobile kosong/berubah build | dijalankan user di Mac, read-only |
 
 ## 2. Resolusi sebelum membuka halaman

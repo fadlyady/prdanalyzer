@@ -56,7 +56,7 @@ Opsi:
 | `--use-installed` | off | Pakai build yang sudah terpasang walau versinya berbeda dari APK |
 | `--udid` | auto | Serial device jika lebih dari 1 HP terhubung |
 | `--no-explore-tabs` | off | Jangan eksplorasi app setelah login |
-| `--open-chat` | off | Buka chatroom ke-N di daftar (0 = teratas). Efek samping: pesan ditandai sudah dibaca |
+| `--open-item` | off | Buka item ke-N di daftar layar home (0 = teratas). Efek samping tergantung app (mis. item jadi terbaca). Alias lama: `--open-chat` |
 | `--manual-wait` | `90` | Detik menunggu jika butuh OTP/aksi manual saat login |
 
 Konfigurasi opsional di `.env`: `MOBILE_APP_PACKAGE_STAGING`, `MOBILE_APP_ACTIVITY`, `MOBILE_DEEPLINK_HOST`, `ANDROID_DEVICE_SERIAL`, `APPIUM_URL`.
