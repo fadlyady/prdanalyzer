@@ -52,7 +52,13 @@ kata kunci di `mcp/browser-qa/src/policy.js › CATEGORY_KEYWORDS` (urutan = kat
 ## 5. Langkah manual & layer
 
 - Langkah di luar sistem yang diuji (membaca OTP dari WhatsApp/SMS/email, menyiapkan data di backoffice) menjadi langkah
-  `manual` di plan; hasil TC maksimal `PASSED (LOW CONFIDENCE)`. Di TC: `Mode: semi`/`manual`.
+  `manual` di plan. Di TC: `Mode: semi`/`manual`. Di prompt runner QA menjawab: Enter = selesai sesuai harapan; teks = catatan;
+  `gagal <alasan>` = tidak sesuai.
+- Status (D-048): langkah manual **tanpa catatan QA** yang diikuti asersi otomatis (`check`/assert) → TC boleh `PASSED`.
+  Ada catatan QA, atau tidak ada asersi otomatis sesudah langkah manual terakhir → maksimal `PASSED (LOW CONFIDENCE)`.
+  Jawaban `gagal` → `FAILED` (product, dikonfirmasi saat review). Tanpa terminal interaktif → `BLOCKED`.
+- TC `Mode: manual` dijalankan lewat lembar "Urutan Eksekusi" (`qa_manual_results.py`), bukan runner; plan runner mencatatnya
+  NOT IN SCOPE.
 - `[API]` dan `[DB]` hanya dijalankan bila layer dipilih untuk run (`--layers`); DB read-only lewat MCP `database-qa`.
   Layer tidak dipilih = `NOT IN SCOPE`, tidak menurunkan status.
 - `[LOG]` (pesan terkirim, notifikasi) diverifikasi manual kecuali ada binding.

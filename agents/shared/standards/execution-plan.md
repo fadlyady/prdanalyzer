@@ -9,9 +9,9 @@ Strategi eksekusi diputuskan saat desain test case (Tool A) dan dipakai apa adan
 | --- | --- | --- |
 | `Exec class` | `smoke` · `core` · `happy` · `negative` · `edge` · `integration` · `extended` · `exploratory` | AI (aturan §2); boleh `core (alasan: …)` untuk pengecualian |
 | `Integrasi` | `meta`, `whatsapp`, `payment-gateway`, `email`, `sms`, `webhook`, `data-existing`, `scheduled`, … atau `—` | AI |
-| `Mode` | `auto` · `semi` (ada langkah manual, mis. membaca OTP) · `manual` | AI |
+| `Mode` | `auto` · `semi` (ada langkah manual, mis. membaca OTP) · `manual` (dikerjakan QA lewat lembar manual, tidak masuk plan runner — termasuk langkah yang mengubah/mengirim ulang request) | AI |
 | `Setup group` | `SG-xx <ringkas>`: TC dengan precondition/data/halaman yang sama | AI |
-| `Resources` | `<jenis>:<n>@<akun atau role>` dipisah `;`, mis. `otp:1@owner_vip; wd:1@owner_vip` | AI, mengacu `projects/<slug>/resources.yaml` |
+| `Resources` | `<jenis>:<n>@<akun atau role>` dipisah `;`, mis. `otp:1@owner_vip; wd:1@owner_vip`. Hitung **setiap** submit yang memakai kuota, termasuk persiapan state; langkahnya diberi penanda `[USES:<jenis>]` (dicek `qa_tc_selfcheck.py`) | AI, mengacu `projects/<slug>/resources.yaml` |
 | `Window` | jendela waktu opsional, mis. `00:00–00:15 WIB` | AI |
 | `Eksekusi` | `W1 · #012 · 6 mnt · hari 2` (wave · urutan · estimasi · hari jadwal) | **skrip**, jangan diisi manual |
 

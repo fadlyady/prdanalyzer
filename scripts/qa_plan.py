@@ -218,6 +218,9 @@ def cmd_init(args):
         if role not in troles:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'role {", ".join(troles) or "(kosong)"} — jalankan di run role tersebut'})
             continue
+        if str(t.get('mode') or '').strip().lower() == 'manual':
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': 'Mode manual — dijalankan QA lewat lembar "Urutan Eksekusi" (qa_manual_results.py), bukan runner'})
+            continue
         exp_layers = [layer_of(e) for e in (t.get('expected') or [])]
         if exp_layers and 'UI' not in exp_layers and not (set(exp_layers) & set(layers)):
             nl = ', '.join(sorted(set(exp_layers)))
@@ -230,7 +233,7 @@ def cmd_init(args):
         steps = []
         for i, s in enumerate(t.get('steps') or [], 1):
             m = re.search(r'\[MUTATION(?::([a-z_]+))?\]', s, re.I)
-            desc = re.sub(r'\s*\[MUTATION[^\]]*\]', '', s).strip()
+            desc = re.sub(r'\s*\[(MUTATION|USES)[^\]]*\]', '', s).strip()
             st = {'id': f'S{i}', 'tcStep': i, 'desc': desc}
             st.update({'action': 'TODO', 'target': {}} if platform == 'web' else {'do': 'TODO', 'target': {}})
             if m:

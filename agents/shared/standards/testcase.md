@@ -18,7 +18,7 @@ kebenaran (kanonik); Excel adalah hasil ekspor **mengikuti template di repo** (�
 | Depends on | opsional: ID bagian TC lain yang harus PASSED lebih dulu di run lain (alur lintas role dipecah A/B), mis. `WEB-ORD-ASG-POS-001A` |
 | Test data | `{{data.<set>}}` dari `projects/<slug>/data/sets.yaml` (data non-sensitif); data orang/penerima/nomor/akun dari file data uji `.secrets/<ALIAS>.env` lewat `{{secret:KEY}}` / `{{secret:KEY#n.name}}` / `{{secret:KEY#n.phone}}` (nilai tidak pernah ditulis di TC); tanggal relatif `{{date:+35d\|id-long}}`; data buatan run memakai `{{TAG}}`. Kelengkapan dicek `qa_readiness.py tc` (data di-skip → `Blocked by: data ...`) |
 | Precondition | kondisi awal bernomor |
-| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]`. Ubah/hapus data yang SUDAH ADA wajib menyebut datanya (nama/nilai) di skenario — hanya data yang tertulis yang boleh disentuh |
+| Steps | aksi niat pengguna bernomor; langkah mutasi diberi `[MUTATION:<create|update|delete|state_change|external|financial|session_end>]`; langkah yang memakai kuota diberi `[USES:<jenis>]` (jenis dari `resources.yaml`, mis. `[USES:saldo]`). Ubah/hapus data yang SUDAH ADA wajib menyebut datanya (nama/nilai) di skenario — hanya data yang tertulis yang boleh disentuh |
 | Expected | baris per layer: `[UI] ...`, `[API] ...`, `[DB] ...`, `[LOG] ...`, masing-masing diakhiri label sumber |
 | Capture | nilai runtime untuk layer lain, mis. `order_id ← nomor order pada [UI]` |
 | DB check | opsional, terstruktur: `target=db:main; tabel=<t>; kunci=<k>; kondisi=<...>; timeout=60s` |
@@ -52,7 +52,7 @@ Endpoint, tabel, dan menu hanya boleh ditulis bila ada di knowledge profil atau 
 - **Steps**:
   1. Buka detail produk {{data.product_a.name}}.
   2. Pilih Beli.
-  3. Konfirmasi pembayaran. [MUTATION:financial]
+  3. Konfirmasi pembayaran. [MUTATION:financial] [USES:saldo]
 - **Expected**:
   - [UI] Tampil status pembayaran berhasil beserta nomor order baru. [PRD §4.2]
   - [API] Permintaan pembayaran berhasil (2xx) dan mengembalikan nomor order. [API checkout#create]

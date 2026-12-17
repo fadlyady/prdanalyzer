@@ -4,9 +4,10 @@
 version: 1
 timezone: Asia/Jakarta
 kinds: {}
-  # <jenis>: { label: <teks>, quota_per_day: <angka>, cooldown_min: <menit jeda antar-pemakaian>, reset: "HH:MM", unit: <opsional> }
+  # <jenis>: { label: <teks>, quota_per_day: <angka>, cooldown_min: <menit jeda antar-pemakaian>, reset: "HH:MM", unit: <opsional>,
+  #           step_keywords: [<regex langkah TC yang memakai jenis ini>] }   # opsional; dipakai qa_tc_selfcheck bila langkah tanpa [USES:<jenis>]
   # contoh:
-  # otp: { label: Request OTP, quota_per_day: 5, cooldown_min: 3, reset: "00:00" }
+  # otp: { label: Request OTP, quota_per_day: 5, cooldown_min: 3, reset: "00:00", step_keywords: ["minta OTP"] }
 shared_accounts: []          # akun yang dipakai lintas platform/eksekutor -> jangan dijalankan paralel
 one_shot: []                 # status akun sekali jalan: changed_by dijadwalkan setelah semua needed_by
   # - { account: USER_X_1, state: "nomor belum verified", needed_by: [TC-ID, ...], changed_by: [TC-ID] }
