@@ -12,7 +12,7 @@
  *
  * Contoh:
  *   node probe.mjs --login
- *   node probe.mjs --login --install --deeplinks "/profile,/broadcasts,/room/12345"
+ *   node probe.mjs --login --install --deeplinks "/profile,/settings,/item/12345"
  */
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -65,7 +65,8 @@ const CFG = {
   useInstalled: flag('use-installed'),
   fresh: flag('fresh'),
   att: opt('att', 'decline'),
-  openChat: opt('open-chat', null) === null ? null : Number(opt('open-chat', '0')),
+  // --open-item N: buka item daftar ke-N di home (0 = teratas). --open-chat = alias lama.
+  openItem: (opt('open-item', null) ?? opt('open-chat', null)) === null ? null : Number(opt('open-item', null) ?? opt('open-chat', '0')),
   login: flag('login'),
   exploreTabs: !flag('no-explore-tabs'),
   manualWaitSec: Number(opt('manual-wait', '90')),
@@ -250,7 +251,7 @@ async function passPreLogin() {
       steps.push(`Tracking consent -> "${effLabel(btn, nodes).label}" (${btn['resource-id']}, via ${tier})`);
       await settle(10000); await snap('after_consent'); continue;
     }
-    const skip = nodes.find(n => n.clickable === 'true' && /^(lewati|skip|nanti( saja)?|tutup|close|mengerti)$/i.test(effLabel(n, nodes).label));
+    const skip = nodes.find(n => n.clickable === 'true' && /^(lewati|skip|nanti( saja| dulu)?|mungkin nanti|lain kali|not now|maybe later|tutup|close|mengerti)$/i.test(effLabel(n, nodes).label));
     if (skip) {
       const tier = await clickNode(skip); steps.push(`Onboarding -> "${effLabel(skip, nodes).label}" (via ${tier})`);
       await settle(8000); await snap('after_onboarding'); continue;
@@ -313,7 +314,7 @@ const TAB_RE = /\btab\s+\d+\s+(dari|of)\s+\d+\b/i;
 const dedupe = arr => { const s = new Set(); return arr.filter(n => { const k = n.bounds; if (s.has(k)) return false; s.add(k); return true; }); };
 const slug = t => (t || 'x').replace(/[^\w]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
 async function explore() {
-  const ex = { home: null, tabs: [], appBar: [], drawer: [], chat: null, notes: [] };
+  const ex = { home: null, tabs: [], appBar: [], drawer: [], item: null, notes: [] };
   report.explore = ex;
   let nodes = await src();
   if (screenType(nodes) === 'login') { ex.notes.push('Masih di layar login, eksplorasi dibatalkan.'); return; }
@@ -377,15 +378,15 @@ async function explore() {
     }
   }
 
-  // 3) Opsional: buka 1 chatroom (efek samping: pesan ditandai sudah dibaca)
-  if (CFG.openChat !== null) {
+  // 3) Opsional: buka 1 item daftar di home (efek samping tergantung app, mis. item ditandai sudah dibaca)
+  if (CFG.openItem !== null) {
     nodes = await src();
-    const item = nodes.find(n => new RegExp(`(^|_)item_${CFG.openChat}$`).test(n['resource-id'] || '')) || dedupe(nodes.filter(n => /item_\d+$/.test(n['resource-id'] || '')))[CFG.openChat];
-    if (!item) { ex.notes.push(`Chat index ${CFG.openChat} tidak ditemukan.`); return; }
-    const tier = await clickNode(item); await settle(10000); await foregroundGuard('chatroom');
-    const { a } = await snap('chatroom', { via: tier });
-    try { await driver.execute('mobile: swipeGesture', { left: Math.round(W * 0.1), top: Math.round(H * 0.25), width: Math.round(W * 0.8), height: Math.round(H * 0.5), direction: 'down', percent: 0.8 }); await settle(5000); await snap('chatroom_scrolled'); } catch { /* ok */ }
-    ex.chat = { index: CFG.openChat, label: item.label, tier, screenTitle: title(await src()), interactive: a.interactive, resourceIdPct: a.resourceIdPct, labeledPct: a.labeledPct, ids: a.locators.map(l => l.id).filter(Boolean).slice(0, 40) };
+    const item = nodes.find(n => new RegExp(`(^|_)item_${CFG.openItem}$`).test(n['resource-id'] || '')) || dedupe(nodes.filter(n => /item_\d+$/.test(n['resource-id'] || '')))[CFG.openItem];
+    if (!item) { ex.notes.push(`Item daftar index ${CFG.openItem} tidak ditemukan.`); return; }
+    const tier = await clickNode(item); await settle(10000); await foregroundGuard('list_item');
+    const { a } = await snap('list_item', { via: tier });
+    try { await driver.execute('mobile: swipeGesture', { left: Math.round(W * 0.1), top: Math.round(H * 0.25), width: Math.round(W * 0.8), height: Math.round(H * 0.5), direction: 'down', percent: 0.8 }); await settle(5000); await snap('list_item_scrolled'); } catch { /* ok */ }
+    ex.item = { index: CFG.openItem, label: item.label, tier, screenTitle: title(await src()), interactive: a.interactive, resourceIdPct: a.resourceIdPct, labeledPct: a.labeledPct, ids: a.locators.map(l => l.id).filter(Boolean).slice(0, 40) };
     await backHome();
   }
 }
@@ -442,7 +443,7 @@ function writeReport() {
     if (E.tabs.length) { st.push('### Tab atas', ''); for (const t of E.tabs) st.push(`- ${t.name}${t.skipped ? ` — DILEWATI (${t.skipped})` : ` — via ${t.tier}, ${t.items} item list`}`); st.push(''); }
     if (E.appBar.length) { st.push('### Ikon app bar', ''); for (const b of E.appBar) st.push(`- ${b.position}: ${b.label}${b.skipped ? ` — DILEWATI (${b.skipped})` : ` → ${b.kind || '-'}${b.screenTitle ? ` "${b.screenTitle}"` : ''} (via ${b.tier}${b.lowConfidence ? ', LOW CONFIDENCE' : ''})`}`); st.push(''); }
     if (E.drawer.length) { st.push('### Menu drawer (level 1)', '', '| Menu | Judul layar | resource-id | Label efektif | Locator |', '|---|---|---:|---:|---|'); for (const d of E.drawer) st.push(d.skipped || d.error ? `| ${d.label} | ${d.skipped ? 'DILEWATI (' + d.skipped + ')' : d.error} | - | - | - |` : `| ${d.label} | ${d.screenTitle || '-'} | ${d.resourceIdPct}% | ${d.labeledPct}% | ${d.id ? '`' + d.id + '`' : d.tier} |`); st.push(''); }
-    if (E.chat) { st.push('### Chatroom (index ' + E.chat.index + ')', '', `- Judul: ${E.chat.screenTitle}; interaktif ${E.chat.interactive}, resource-id ${E.chat.resourceIdPct}%, label ${E.chat.labeledPct}%`, `- ID: ${E.chat.ids.map(i => '`' + i + '`').join(', ') || '-'}`, ''); }
+    if (E.item) { st.push('### Item daftar (index ' + E.item.index + ')', '', `- Judul: ${E.item.screenTitle}; interaktif ${E.item.interactive}, resource-id ${E.item.resourceIdPct}%, label ${E.item.labeledPct}%`, `- ID: ${E.item.ids.map(i => '`' + i + '`').join(', ') || '-'}`, ''); }
     if (E.notes.length) { st.push('### Catatan', ''); for (const n of E.notes) st.push(`- ${n}`); }
     fs.writeFileSync(path.join(OUT, 'app_structure.md'), st.join('\n'));
     const ACTIVE = QA_ENV.activeProfile(ROOT);

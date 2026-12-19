@@ -13,7 +13,10 @@ Perintah:
   harvest  --alias A --plan <plan.json> --run <dir>.. catat target yang terbukti DONE di run ber-guard
   harvest-probe --alias A --run <dir>..               catat hasil qa_probe_targets (probe_results.json): UNIQUE -> probed
   render   --alias A                                  tulis SELECTORS.md
+  sync-mobile --alias A                               UI knowledge mobile (ui-knowledge.json) -> registry knowledge/mobile/selectors
+  coverage --alias A --plan <plan.json>               cakupan target plan di registry (dipakai gerbang qa_plan.py ready)
   validate --alias A                                  skema + larangan host/URL/nomor/email
+  testid-request --alias A [--platform web]          daftar elemen tanpa data-testid/id stabil -> permintaan ke dev (testid-requests.md)
 
 Aturan: tidak ada host/URL lengkap, kredensial, atau nomor asli di registry. Nilai data
 ditulis sebagai {{data.<set>.<field>}} (resolve dari projects/<slug>/data/sets.yaml).
@@ -60,17 +63,11 @@ def _mini_yaml(text):
     return root
 
 
-def load_sets(alias, env='staging'):
-    f = pathlib.Path(qa_paths.project_path('data_sets', alias))
-    if not f.exists():
+def load_sets(alias, env='staging', plan=None):
+    """Data uji project + overlay fitur (bila plan berada di projects/<slug>/features/<fitur>/plans/)."""
+    if not pathlib.Path(qa_paths.project_path('data_sets', alias)).exists():
         return {}
-    text = f.read_text()
-    try:
-        import yaml
-        d = yaml.safe_load(text) or {}
-    except ImportError:
-        d = _mini_yaml(text)
-    sets = d.get(env, {}) or {}
+    sets = qa_paths.load_sets(alias, qa_paths.feature_dir_of(plan) if plan else None, env)[0]
     if not sets:
         sys.exit(f'sets.yaml tanpa blok "{env}": {{{{data.*}}}} tidak bisa diresolve (harvest/hints akan salah).')
     return sets
@@ -127,7 +124,7 @@ def find_el(reg, sets, action, t, cur=None):
     """Cari elemen registry untuk target konkret; utamakan halaman yang path-nya = cur."""
     nt = norm_target(t)
     hits = [(pk, ek, el) for pk, ek, page, el in iter_elements(reg)
-            if el.get('action') == action and norm_target(resolve(el.get('target'), sets)) == nt]
+            if el.get('action') in (None, action) and norm_target(resolve(el.get('target'), sets)) == nt]
     if not hits:
         ph = param_match(action, t, reg, sets)
         hits = [ph] if ph else []
@@ -194,7 +191,7 @@ def cmd_lookup(a):
 
 def cmd_hints(a):
     _, reg = load_reg(a.alias, a.platform)
-    sets = load_sets(a.alias)
+    sets = load_sets(a.alias, plan=a.plan)
     plan = json.loads(pathlib.Path(a.plan).read_text())
     known = new = 0
     for tc in plan.get('testcases', []):
@@ -257,7 +254,7 @@ def cmd_harvest_probe(a):
 
 def cmd_harvest(a):
     p, reg = load_reg(a.alias, a.platform)
-    sets = load_sets(a.alias)
+    sets = load_sets(a.alias, plan=a.plan)
     plan = json.loads(pathlib.Path(a.plan).read_text())
     added = stamped = 0
     for run in a.run:
@@ -268,7 +265,7 @@ def cmd_harvest(a):
             e = json.loads(line)
             if e.get('tool') in ('action', 'navigate') and e.get('tcId') and e.get('stepId'):
                 st.setdefault((e['tcId'], e['stepId']), []).append(e.get('status'))
-        for tc in plan.get('testcases', []):
+        for tc in [*plan.get('setup', []), *plan.get('testcases', []), *plan.get('teardown', [])]:  # setup/teardown juga bukti run ber-guard
             cur = None
             for s in tc.get('steps', []):
                 t = s.get('target') or {}
@@ -384,16 +381,161 @@ def cmd_validate(a):
     print(f'VALID: {len(reg.get("pages", {}))} halaman, {n} elemen, {len(reg.get("flows", {}))} alur')
 
 
+READY_CONF = ('verified', 'probed')
+MOB_NO_TARGET = ('manual', 'home', 'capture', 'remember', 'device', 'inspect', 'ensureApp', 'ifVisible')
+
+
+def _plan_targets(plan):
+    """(tc, step_id, action, target, page) untuk setiap target konkret di plan web/android."""
+    android = plan.get('platform') == 'android'
+    for grp in ('setup', 'testcases', 'teardown'):
+        for tc in plan.get(grp) or []:
+            cur = None
+            for s in tc.get('steps') or []:
+                if android:
+                    if any(k in s for k in MOB_NO_TARGET):
+                        continue
+                    act = s.get('do') or ('assert' if s.get('assert') else None)
+                    if s.get('anyOf'):
+                        for k, a2 in enumerate(s['anyOf']):
+                            if a2.get('target'): yield tc['id'], f"{s.get('id')}.{k + 1}", 'assert', a2['target'], None
+                        continue
+                    for t in ([s['target']] if s.get('target') else []) + list(s.get('targets') or []):
+                        yield tc['id'], s.get('id'), act, t, None
+                    continue
+                t = s.get('target') or {}
+                if s.get('action') == 'navigate':
+                    cur = t.get('path') or cur; continue
+                if t:
+                    yield tc['id'], s.get('id'), s.get('action'), t, cur
+                for k, ck in enumerate(s.get('check') or []):
+                    if ck.get('target'):
+                        yield tc['id'], f"{s.get('id')}.c{k + 1}", 'assert', ck['target'], cur
+
+
+def coverage(alias, plan_path):
+    """Cakupan target plan di registry: OK (verified/probed), BELUM_TERBUKTI (inspected/candidate), STALE, BARU, DINAMIS."""
+    plan = json.loads(pathlib.Path(plan_path).read_text())
+    platform = 'android' if plan.get('platform') == 'android' else 'web'
+    _, reg = load_reg(alias, platform)
+    sets = load_sets(alias, plan=plan_path) if pathlib.Path(qa_paths.project_path('data_sets', alias)).exists() else {}
+    rows = []
+    for tcid, sid, act, t, cur in _plan_targets(plan):
+        if isinstance(t, dict) and (t.get('position') or t.get('near') or t.get('relativeTo')):
+            rows.append({'tc': tcid, 'step': sid, 'target': t, 'status': 'DINAMIS', 'confidence': None, 'element': None, 'page': cur}); continue
+        # Semua entri dengan target sama: utamakan halaman aktif; bila target tidak ada di halaman aktif
+        # (mis. form/modal setelah klik), ambil tingkat keyakinan terbaik dari halaman lain (komponen yang sama).
+        nt = norm_target(t)
+        hits = [(pk, ek, el) for pk, ek, page, el in iter_elements(reg)
+                if (act == 'assert' or el.get('action') in (None, act)) and norm_target(resolve(el.get('target'), sets)) == nt]
+        if not hits and act != 'assert':
+            ph = find_el(reg, sets, act, t, cur)
+            hits = [ph] if ph else []
+        pk_cur = page_for_path(reg, cur) if cur else None
+        pool = [h for h in hits if h[0] == pk_cur] or hits
+        pool.sort(key=lambda h: CONF_ORDER.get(h[2].get('confidence'), 9))
+        hit = pool[0] if pool else None
+        if not hit:
+            rows.append({'tc': tcid, 'step': sid, 'target': t, 'status': 'BARU', 'confidence': None, 'element': None, 'page': cur}); continue
+        pk, ek, el = hit; conf = el.get('confidence')
+        st = 'OK' if conf in READY_CONF else ('STALE' if conf == 'stale' else 'BELUM_TERBUKTI')
+        rows.append({'tc': tcid, 'step': sid, 'target': t, 'status': st, 'confidence': conf, 'element': f'{pk}.{ek}', 'page': cur})
+    return rows
+
+
+def cmd_coverage(a):
+    rows = coverage(a.alias, a.plan)
+    cnt = {}
+    for r in rows: cnt[r['status']] = cnt.get(r['status'], 0) + 1
+    for r in rows:
+        if r['status'] not in ('OK',):
+            print(f"  {r['tc']}/{r['step']}: {r['status']} {json.dumps(r['target'], ensure_ascii=False)}{' -> ' + r['element'] + ' [' + str(r['confidence']) + ']' if r['element'] else ''}")
+    print('Ringkasan: ' + ', '.join(f'{k} {v}' for k, v in sorted(cnt.items())))
+    sys.exit(0 if not any(r['status'] in ('BARU', 'BELUM_TERBUKTI', 'STALE') for r in rows) else 1)
+
+
+MOB_CONF = {'curated': 'verified', 'active': 'probed'}
+
+
+def cmd_sync_mobile(a):
+    """ui-knowledge.json per package (hasil probe & run mobile) -> registry selector mobile (format sama dengan web).
+    curated -> verified, active (terlihat di probe/run) -> probed, stale -> stale, tanpa id/label -> candidate.
+    Entri hasil harvest/manual (source bukan 'ui-knowledge') dipertahankan."""
+    p, reg = load_reg(a.alias, 'android')
+    kb_dir = pathlib.Path(qa_paths.project_path('mobile_knowledge', a.alias))
+    added = 0
+    pages = {pk: pg for pk, pg in reg.get('pages', {}).items()}
+    for pk, pg in pages.items():  # buang entri sinkron lama, pertahankan yang lain
+        pg['elements'] = {k: v for k, v in (pg.get('elements') or {}).items() if not str(v.get('source', '')).startswith('ui-knowledge')}
+    for kf in sorted(kb_dir.glob('*/ui-knowledge.json')):
+        kb = json.loads(kf.read_text())
+        pkg = (kb.get('app') or {}).get('package') or kf.parent.name
+        for sk, scr in (kb.get('screens') or {}).items():
+            pg = pages.setdefault(sk, {'title': scr.get('title') or sk, 'paths': [sk], 'notes': f'package {pkg}; howToReach: ' + ' > '.join(scr.get('howToReach') or []), 'elements': {}})
+            pg.setdefault('paths', [sk])
+            for ek, el in (scr.get('elements') or {}).items():
+                st = str(el.get('status') or '')
+                conf = 'stale' if st.startswith('stale') else MOB_CONF.get(st, 'candidate')
+                if str(el.get('confidence', '')).startswith('LOW'): conf = 'candidate'
+                base = {'label': el.get('label') or el.get('id') or ek, 'action': None, 'mutation': None, 'confidence': conf, 'verified_runs': [],
+                        'source': f'ui-knowledge {pkg}', 'notes': el.get('note') or ''}
+                if el.get('id'):
+                    pg['elements'][re.sub(r'[^\w]+', '_', ek)] = {**base, 'target': {'id': el['id']}}; added += 1
+                if el.get('label'):
+                    pg['elements'][re.sub(r'[^\w]+', '_', ek) + '__label'] = {**base, 'target': {'label': el['label']}}; added += 1
+    reg['pages'] = pages; reg['platform'] = 'android'; reg['alias'] = a.alias
+    save_reg(p, reg)
+    print(f'sync-mobile: {added} entri dari ui-knowledge -> {p.parent.relative_to(ROOT)} ({len(pages)} layar). Jalankan render lalu validate --platform android.')
+
+
+TESTID_RX = re.compile(r'data-testid|testid|data-test|resource-id|accessibility', re.I)
+
+
+def cmd_testid_request(a):
+    """Elemen registry yang ditemukan lewat teks/posisi/placeholder (rapuh, rawan LOW CONFIDENCE) -> permintaan data-testid ke dev."""
+    _, reg = load_reg(a.alias, a.platform)
+    rows = []
+    for pk, ek, page, el in iter_elements(reg):
+        tgt = el.get('target') or {}
+        flat = json.dumps(tgt, ensure_ascii=False)
+        if TESTID_RX.search(flat) or 'id' in tgt or 'resourceId' in tgt:
+            continue
+        risk = []
+        if any(k in tgt for k in ('position', 'near', 'index', 'nth')):
+            risk.append('posisi/urutan')
+        if 'text' in tgt and not tgt.get('exact'):
+            risk.append('teks tanpa exact')
+        if (el.get('failures') or 0) > 0:
+            risk.append(f"gagal {el['failures']}x")
+        if el.get('confidence') not in ('verified',):
+            risk.append(f"keyakinan {el.get('confidence') or '-'}")
+        if el.get('mutation'):
+            risk.append('aksi mutasi')
+        prio = 'Tinggi' if (el.get('mutation') or (el.get('failures') or 0) or any(r.startswith('posisi') for r in risk)) else ('Sedang' if risk else 'Rendah')
+        rows.append((prio, pk, ek, el.get('label') or '-', flat[:90], ', '.join(risk) or 'teks/placeholder saja', f"{slug(pk)}-{slug(ek)}"))
+    order = {'Tinggi': 0, 'Sedang': 1, 'Rendah': 2}
+    rows.sort(key=lambda r: (order[r[0]], r[1], r[2]))
+    out = reg_path(a.alias, a.platform).parent / 'testid-requests.md'
+    L = [f'# Permintaan data-testid untuk dev ({a.platform})', '',
+         f'_Dibuat `qa_selectors.py testid-request` {datetime.datetime.now():%Y-%m-%d %H:%M}. Elemen berikut ditemukan otomasi lewat teks/placeholder/posisi; '
+         'atribut `data-testid` stabil membuat asersi lebih kuat (mengurangi PASSED LOW CONFIDENCE) dan mencegah salah klik saat UI berubah._', '',
+         f'Ringkasan: Tinggi {sum(r[0] == "Tinggi" for r in rows)} · Sedang {sum(r[0] == "Sedang" for r in rows)} · Rendah {sum(r[0] == "Rendah" for r in rows)}', '',
+         '| Prioritas | Halaman | Elemen | Label | Target sekarang | Alasan | Usulan data-testid |', '| --- | --- | --- | --- | --- | --- | --- |']
+    L += [f'| {p} | {pk} | {ek} | {lb} | `{tg}` | {why} | `{sug}` |' for p, pk, ek, lb, tg, why, sug in rows]
+    out.write_text('\n'.join(L) + '\n', encoding='utf-8')
+    print(f'{len(rows)} elemen tanpa data-testid -> {out.relative_to(qa_paths.DATA_ROOT) if str(out).startswith(str(qa_paths.DATA_ROOT)) else out}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest='cmd', required=True)
-    for name in ('lookup', 'hints', 'harvest', 'harvest-probe', 'render', 'validate'):
+    for name in ('lookup', 'hints', 'harvest', 'harvest-probe', 'render', 'validate', 'coverage', 'sync-mobile', 'testid-request'):
         s = sp.add_parser(name)
         s.add_argument('--alias', required=True)
         s.add_argument('--platform', default='web')
         if name == 'lookup':
             s.add_argument('--page'); s.add_argument('--q')
-        if name in ('hints', 'harvest'):
+        if name in ('hints', 'harvest', 'coverage'):
             s.add_argument('--plan', required=True)
         if name in ('harvest', 'harvest-probe'):
             s.add_argument('--run', nargs='+', required=True)

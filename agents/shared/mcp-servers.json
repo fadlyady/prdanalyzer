@@ -1,0 +1,10 @@
+{
+  "_doc": "Sumber tunggal registrasi MCP untuk semua klien. Dibaca scripts/qa_client_setup.py untuk membangkitkan .mcp.json (Claude), .cursor/mcp.json (Cursor), dan agents/mcp_config.json (Antigravity). Path relatif root repo. Database: database-qa-N = entri ke-N di project.yaml › databases profil aktif (runner.js memetakan; tetap agnostik).",
+  "servers": {
+    "browser-qa-guard": {"command": "node", "args": ["mcp/browser-qa/src/index.js"]},
+    "mobile-qa-guard": {"command": "node", "args": ["mcp/mobile-qa/src/index.js"]},
+    "database-qa-1": {"command": "node", "args": ["mcp/database-qa/runner.js", "--slot=1"]},
+    "database-qa-2": {"command": "node", "args": ["mcp/database-qa/runner.js", "--slot=2"]},
+    "database-qa-3": {"command": "node", "args": ["mcp/database-qa/runner.js", "--slot=3"]}
+  }
+}

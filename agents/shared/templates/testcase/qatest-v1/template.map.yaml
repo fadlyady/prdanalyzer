@@ -1,0 +1,32 @@
+# Mapping TERKONFIRMASI template qatest-v1 -> field kanonik 02-testcases.md (keputusan user K1–K4, K7, D-038; 2026-12-16).
+# Diubah hanya bila template berubah: jalankan `tc_template.py inspect`, bandingkan, lalu perbarui file ini + template_sha256.
+template: qatest-v1
+template_file: template.xlsx
+template_sha256: 0d3a22883673c1a422a89737fd209b2e76ed40aaa4b463bd96d70c2d3ff7c482
+sheet: first
+header_row: 1
+sample_rows: [2, 5]          # baris contoh di template.xlsx; dibuang saat ekspor
+columns:                     # urutan = urutan header template
+  - {header: project_id, from: project.code}                 # K1: seperti exporter sebelumnya (alias profil); disesuaikan manual saat upload
+  - {header: suite_id, from: tc.id_module}                   # K1: segmen modul dari ID TC
+  - {header: unique_id, from: tc.id}                         # K1
+  - {header: title, from: tc.title}
+  - {header: description, from: tc.description}              # kosong -> judul
+  - {header: preconditions, from: tc.precondition, format: numbered}
+  - {header: priority, from: tc.priority, map: {P1: Critical, P2: High, P3: Normal, P4: Low}}
+  - header: type             # K3: domain resmi; dipetakan dari kelas eksekusi (standards/execution-plan.md)
+    from: tc.exec_class
+    map: {smoke: Critical Path, core: Critical Path, happy: Happy Path, negative: Edge Case, edge: Edge Case,
+          integration: Functional, extended: Functional, exploratory: Functional}
+  - {header: status, from: tc.status, map: {Ready: ready, Draft: draft, Deprecated: deprecated, ready: ready, draft: draft, deprecated: deprecated}}
+  - {header: tags, from: tc.tags, format: json_array, add: [exec_class, wave]}
+  - {header: steps, value: ""}                               # K4: dikosongkan; langkah di steps_desc
+  - {header: steps_desc, from: tc.steps, format: numbered}
+  - {header: expected_desc, from: tc.expected, format: numbered}   # K2: label sumber apa adanya
+  - {header: is_automated, from: tc.automation.ready, format: bool} # TRUE hanya bila otomasi terverifikasi ada
+  - {header: automation_spec, value: ""}                     # K7: dikosongkan
+domains:
+  priority: [Critical, High, Normal, Low]
+  type: [Functional, Edge Case, Happy Path, Critical Path]
+  status: [ready, draft, deprecated]
+result_column: {header: Status Hasil Uji}   # D-038: hasil uji terbaru per TC (qa_tc_status.py); null = tidak ditulis

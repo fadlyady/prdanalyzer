@@ -12,9 +12,9 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 
 # Import calculation engine
 try:
-    from calc_engine import parse_markdown_metrics
+    from calc_engine import parse_markdown_metrics, draft_guard
 except ImportError:
-    from .calc_engine import parse_markdown_metrics
+    from .calc_engine import parse_markdown_metrics, draft_guard
 
 def set_cell_background(cell, fill_hex):
     tcPr = cell._tc.get_or_add_tcPr()
@@ -136,13 +136,13 @@ def create_table_from_parsed(doc, headers, rows_data):
 
     doc.add_paragraph()
 
-def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, informed=None):
+def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, informed=None, calc=True):
     with open(md_path, "r", encoding="utf-8") as f:
         full_text = f.read()
         lines = full_text.splitlines()
 
     # Calculate metrics
-    metrics = parse_markdown_metrics(full_text, md_path)
+    metrics = parse_markdown_metrics(full_text, md_path) if calc else None
 
     doc = docx.Document()
     for s in doc.sections:
@@ -201,7 +201,7 @@ def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, info
     add_heading_styled(doc, "Changelog", level=2)
     changelog_data = [
         ["Version", "Date", "Description", "Update By", "Color Mark"],
-        ["1.0.0", current_date, "Initial Document Analysis with Calculated Quality Gate Matrix", author, ""]
+        ["1.0.0", current_date, ("Initial Document Analysis with Calculated Quality Gate Matrix" if calc else "Initial Document"), author, ""]
     ]
     create_table_from_parsed(doc, changelog_data[0], changelog_data[1:])
 
@@ -215,33 +215,34 @@ def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, info
     ]
     create_table_from_parsed(doc, approval_data[0], approval_data[1:])
 
-    # Executive Calculated Quality Gate Scorecard
-    add_heading_styled(doc, "Test Design Readiness Scorecard (Calculated)", level=2)
-    # Semua angka dihitung dari dokumen ini + 02-testcases.md di folder yang sama (tanpa nilai default).
-    scorecard_data = [["Quality Gate Metric", "Measured Value", "Target Standard", "Compliance Status"]] + metrics['scorecard_rows']
-    create_table_from_parsed(doc, scorecard_data[0], scorecard_data[1:])
+    if calc:  # --no-calc: konversi saja, tanpa scorecard (pengganti skill convert-document, D-043)
+        # Executive Calculated Quality Gate Scorecard
+        add_heading_styled(doc, "Test Design Readiness Scorecard (Calculated)", level=2)
+        # Semua angka dihitung dari dokumen ini + 02-testcases.md di folder yang sama (tanpa nilai default).
+        scorecard_data = [["Quality Gate Metric", "Measured Value", "Target Standard", "Compliance Status"]] + metrics['scorecard_rows']
+        create_table_from_parsed(doc, scorecard_data[0], scorecard_data[1:])
 
-    p_verdict = doc.add_paragraph()
-    p_verdict.paragraph_format.space_before = Pt(2)
-    p_verdict.paragraph_format.space_after = Pt(4)
-    r_v1 = p_verdict.add_run("Ringkasan: ")
-    r_v1.font.bold = True
-    r_v1.font.name = 'Arial'
-    r_v1.font.size = Pt(9.5)
-    r_v2 = p_verdict.add_run(f"[{metrics['verdict']}] — {metrics['verdict_desc']}")
-    r_v2.font.name = 'Arial'
-    r_v2.font.size = Pt(9.5)
-    note = doc.add_paragraph()
-    r_n = note.add_run("Catatan: Test Design Readiness menilai kesiapan analisa & test case, BUKAN verdict rilis. "
-                       "Verdict rilis (GO / CONDITIONAL GO / NO-GO) hanya dari hasil eksekusi yang sudah direview.")
-    r_n.font.name = 'Arial'
-    r_n.font.size = Pt(8.5)
-    r_n.font.italic = True
-    for w in (metrics.get('warnings') or [])[:15]:
-        pw = doc.add_paragraph()
-        rw = pw.add_run(f"⚠ {w}")
-        rw.font.name = 'Arial'
-        rw.font.size = Pt(8.5)
+        p_verdict = doc.add_paragraph()
+        p_verdict.paragraph_format.space_before = Pt(2)
+        p_verdict.paragraph_format.space_after = Pt(4)
+        r_v1 = p_verdict.add_run("Ringkasan: ")
+        r_v1.font.bold = True
+        r_v1.font.name = 'Arial'
+        r_v1.font.size = Pt(9.5)
+        r_v2 = p_verdict.add_run(f"[{metrics['verdict']}] — {metrics['verdict_desc']}")
+        r_v2.font.name = 'Arial'
+        r_v2.font.size = Pt(9.5)
+        note = doc.add_paragraph()
+        r_n = note.add_run("Catatan: Test Design Readiness menilai kesiapan analisa & test case, BUKAN verdict rilis. "
+                           "Verdict rilis (GO / CONDITIONAL GO / NO-GO) hanya dari hasil eksekusi yang sudah direview.")
+        r_n.font.name = 'Arial'
+        r_n.font.size = Pt(8.5)
+        r_n.font.italic = True
+        for w in (metrics.get('warnings') or [])[:15]:
+            pw = doc.add_paragraph()
+            rw = pw.add_run(f"⚠ {w}")
+            rw.font.name = 'Arial'
+            rw.font.size = Pt(8.5)
 
     # Parse Markdown Body Content
     in_table = False
@@ -312,7 +313,7 @@ def convert_md_to_docx(md_path, docx_path, contributor=None, approver=None, info
 
     os.makedirs(os.path.dirname(os.path.abspath(docx_path)), exist_ok=True)
     doc.save(docx_path)
-    print(f"Successfully converted MD to DOCX with calculations: {docx_path}")
+    print(f"Successfully converted MD to DOCX{' with calculations' if calc else ' (tanpa perhitungan)'}: {docx_path}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Convert Markdown QA Analysis to Standard DOCX with Calculations")
@@ -321,5 +322,12 @@ if __name__ == "__main__":
     parser.add_argument("--contributor", default=None, help="Contributor name")
     parser.add_argument("--approver", default=None, help="Approver names")
     parser.add_argument("--informed", default=None, help="Informed stakeholders")
+    parser.add_argument("--no-calc", action="store_true", help="Konversi saja tanpa scorecard perhitungan")
+    parser.add_argument("--allow-draft", action="store_true", help="Izinkan dokumen berlabel DRAFT (bahan internal; nama output diberi _DRAFT)")
     args = parser.parse_args()
-    convert_md_to_docx(args.input_md, args.output_docx, args.contributor, args.approver, args.informed)
+    with open(args.input_md, encoding="utf-8") as _f:
+        _is_draft = draft_guard(_f.read(), args.allow_draft)
+    if _is_draft and "DRAFT" not in os.path.basename(args.output_docx).upper():
+        _b, _e = os.path.splitext(args.output_docx); args.output_docx = _b + "_DRAFT" + _e
+        print("[PERINGATAN] Dokumen DRAFT — output diberi akhiran _DRAFT dan tidak untuk dibagikan sebagai final.")
+    convert_md_to_docx(args.input_md, args.output_docx, args.contributor, args.approver, args.informed, calc=not args.no_calc)

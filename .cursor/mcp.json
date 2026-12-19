@@ -6,24 +6,31 @@
         "${workspaceFolder}/mcp/browser-qa/src/index.js"
       ]
     },
-    "database-qa-primary": {
-      "command": "node",
-      "args": [
-        "${workspaceFolder}/mcp/database-qa/runner.js",
-        "-target-db=primary"
-      ]
-    },
-    "database-qa-external": {
-      "command": "node",
-      "args": [
-        "${workspaceFolder}/mcp/database-qa/runner.js",
-        "-target-db=external"
-      ]
-    },
     "mobile-qa-guard": {
       "command": "node",
       "args": [
         "${workspaceFolder}/mcp/mobile-qa/src/index.js"
+      ]
+    },
+    "database-qa-1": {
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/mcp/database-qa/runner.js",
+        "--slot=1"
+      ]
+    },
+    "database-qa-2": {
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/mcp/database-qa/runner.js",
+        "--slot=2"
+      ]
+    },
+    "database-qa-3": {
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/mcp/database-qa/runner.js",
+        "--slot=3"
       ]
     }
   }

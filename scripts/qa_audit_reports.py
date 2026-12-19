@@ -7,7 +7,7 @@ Deteksi:
   verdict_mismatch   verdict tertulis berbeda dengan hitung ulang modul tunggal scripts/lib/verdict.py
                      (FAILED tanpa failure_category dianggap product; prioritas kosong dianggap P1)
 
-Hasil: projects/<slug>/features/_audit/report-audit-<tanggal>.json & .md (lokal, tidak di-commit) dan penanda "audit" pada entri
+Hasil: projects/_audit/report-audit-<tanggal>.json & .md (lintas project, lokal, tidak di-commit) dan penanda "audit" pada entri
 runs/index.json fitur terkait. Laporan lama tidak diubah; buat ulang lewat review (scripts/qa_review.py).
 
 Pemakaian: python3 scripts/qa_audit_reports.py [--no-index]
@@ -22,6 +22,9 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(HERE, 'lib'))
+import qa_paths  # noqa: E402
+DATA_ROOT = qa_paths.DATA_ROOT  # data run/laporan (QA_DATA_ROOT di selftest)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict  # noqa: E402
 
@@ -89,9 +92,9 @@ def audit_run(run):
 
 
 def main():
-    runs = sorted({os.path.dirname(p) for r in RUN_ROOTS for p in glob.glob(os.path.join(ROOT, r, 'run_*', 'report_data.json'))})
+    runs = sorted({os.path.dirname(p) for r in RUN_ROOTS for p in glob.glob(os.path.join(DATA_ROOT, r, 'run_*', 'report_data.json'))})
     run_res = [audit_run(r) for r in runs]
-    reports = sorted({p for r in REPORT_ROOTS for p in glob.glob(os.path.join(ROOT, r, '*.docx'))})
+    reports = sorted({p for r in REPORT_ROOTS for p in glob.glob(os.path.join(DATA_ROOT, r, '*.docx'))})
     rep_res = []
     for p in reports:
         t = docx_text(p)
@@ -104,12 +107,8 @@ def main():
             iss.append({'type': 'charter_default', 'detail': f'{len(hits)} teks charter PASS bawaan (bukan hasil nyata)'})
         rep_res.append({'report': rel(p), 'verdict_in_doc': m.group(1).strip() if m else None, 'reviewed_name': '_REVIEWED' in p, 'issues': iss})
 
-    try:
-        alias = json.loads(subprocess.run([sys.executable, os.path.join(HERE, 'qa_feature.py'), 'where'], capture_output=True, text=True).stdout)['alias']
-    except Exception:  # noqa: BLE001
-        alias = 'UNKNOWN'
-    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
-    out_dir = os.path.join(qa_paths.features_dir(alias), '_audit')
+    # audit mencakup semua project -> satu lokasi lintas project (lokal, di-gitignore), bukan folder project aktif
+    out_dir = os.path.join(DATA_ROOT, 'projects', '_audit')
     os.makedirs(out_dir, exist_ok=True)
     stamp = datetime.now().strftime('%Y%m%d')
     summary = {
@@ -145,7 +144,7 @@ def main():
     if '--no-index' not in sys.argv:
         flagged = {r['run']: r['issues'] for r in run_res if r['issues']}
         rep_flag = {r['report']: r['issues'] for r in rep_res if r['issues']}
-        for idx in glob.glob(os.path.join(ROOT, 'projects', '*', 'features', '*', 'runs', 'index.json')):
+        for idx in glob.glob(os.path.join(DATA_ROOT, 'projects', '*', 'features', '*', 'runs', 'index.json')):
             d = json.load(open(idx, encoding='utf-8'))
             changed = False
             for e in d.get('runs', []):

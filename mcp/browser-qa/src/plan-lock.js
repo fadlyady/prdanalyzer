@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 
 export const PLAN_SCHEMA = 'qa-plan/v1';
 export const ACTIONS = ['navigate', 'click', 'dblclick', 'fill', 'select', 'check', 'uncheck', 'press', 'keyboard', 'upload', 'hover', 'reload', 'scroll', 'wait_for_selector'];
@@ -35,7 +36,8 @@ const VALUE_ACTIONS = ['fill', 'select', 'upload', 'press', 'keyboard'];
 export const hostSha = u => { try { return crypto.createHash('sha256').update(new URL(u).hostname.toLowerCase()).digest('hex'); } catch { return null; } };
 
 export const sha256File = f => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
-export const keyPath = root => path.join(root, '.secrets', '.approval_key');
+const QAE = createRequire(import.meta.url)('../../../scripts/lib/qa-env.cjs');
+export const keyPath = root => path.join(QAE.dataRoot(root), QAE.PATHS.secrets, '.approval_key');
 export function getKey(root, create = false) {
   const p = keyPath(root);
   if (!fs.existsSync(p)) {

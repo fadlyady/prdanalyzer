@@ -1,0 +1,55 @@
+# Istilah UI/umum yang tidak dianggap data uji/identitas aplikasi oleh peringatan qa_guard_scan (satu per baris, huruf kecil).
+# Tambahkan hanya kata generik; nama produk, nama orang, nomor, atau label khas aplikasi JANGAN dimasukkan ke sini.
+simpan
+batal
+batalkan
+hapus
+ubah
+tutup
+kirim
+lanjut
+kembali
+cari
+pilih
+tambah
+status
+aktif
+nonaktif
+semua
+berhasil
+gagal
+gagal menyimpan
+tidak ditemukan
+tidak ada data
+belum dijalankan
+data tidak ditemukan
+konfirmasi
+ya, hapus
+ya, lanjutkan
+masuk
+keluar
+login
+logout
+pengaturan
+profil
+beranda
+dashboard
+detail
+lihat detail
+unduh
+unggah
+filter
+terapkan
+reset
+submit
+save
+cancel
+delete
+edit
+close
+search
+next
+back
+done
+success
+failed

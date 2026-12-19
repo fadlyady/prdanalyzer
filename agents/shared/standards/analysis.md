@@ -1,25 +1,27 @@
-# Standar Analisa (M1) — Definition of Done
+# Standar Analisa (M1) — Definition of Done (v2, 2026-12-16)
 
-Analisa selesai bila setiap klaim bersumber, 14 dimensi tersentuh, dan setiap AC bisa langsung diturunkan ke test case
-jenis apa pun (UI, API, DB, mobile).
+Analisa selesai bila setiap klaim bersumber, 14 dimensi tersentuh sesuai kedalaman, dan setiap AC bisa langsung diturunkan
+ke test case jenis apa pun (UI, API, DB, mobile). Diperiksa oleh `python3 scripts/qa_analysis_check.py <folder fitur>`.
 
 ## 1. Label sumber (wajib pada setiap aturan, angka, alur, nama menu/field)
 
 | Label | Arti | Boleh jadi dasar expected? |
 | --- | --- | --- |
-| `[PRD §x]` / `[TRD §x]` | Kutipan/turunan langsung dokumen awal | Ya |
+| `[PRD §x]` / `[TRD §x]` / `[<KODE> §x]` | Kutipan/turunan langsung dokumen awal (kode dokumen lain, mis. `PB`, `TKT`, didefinisikan di header) | Ya |
 | `[UI-LIVE <run>]` | Hasil crawl/probe build tertentu (`projects/<slug>/knowledge/...`) | Ya, untuk build itu |
 | `[UI-SHOT <file>]` | Screenshot/mockup manual bertanggal | Ya, bila tidak bertentangan dengan UI-LIVE |
 | `[API <spec#op>]` / `[DB <schema>]` | Kontrak/skema resmi di `knowledge/api|db` | Ya |
-| `[PM Q-xx]` | Jawaban PM/stakeholder tercatat | Ya |
+| `[PM Q-xx]` / `[BE Q-xx]` / `[DEV Q-xx]` | Jawaban pemilik tercatat (DEV = dari kode/implementasi) | Ya |
 | `[ASUMSI]` | Disimpulkan analis, belum dikonfirmasi | Tidak — TC turunan ditandai `Blocked by: assumption` |
 | `[PENDING Q-xx]` | Pertanyaan terbuka | Tidak — TC turunan `Blocked by: Q-xx` |
+
+Yang tidak jelas ditulis `[PENDING Q-xx]`; tidak ada "nilai default netral" yang menyerupai fakta.
 
 ## 2. Dimensi wajib (isi, atau `N/A — <alasan>`)
 
 1. Scope: in-scope, out-of-scope, perubahan dari versi sebelumnya.
 2. Aktor & otorisasi: role, hak per aksi, akses langsung URL/API.
-3. Aturan bisnis & alur: decision table untuk logika multi-kondisi.
+3. Aturan bisnis & alur: decision table untuk logika multi-kondisi, rumus & pembulatan.
 4. State & invariant: transisi valid dan yang dilarang.
 5. Data: tipe, batas (BVA/EP), format, siklus hidup, PII.
 6. Integrasi & kontrak: API, event/queue, pihak ketiga, async & waktu tunggu.
@@ -27,10 +29,11 @@ jenis apa pun (UI, API, DB, mobile).
 8. Concurrency & idempotency.
 9. Platform & environment: web/mobile/OS/browser, feature flag, konfigurasi.
 10. Non-fungsional: keamanan, performa yang terlihat user, aksesibilitas.
-11. Risiko bisnis: rantai konsekuensi, 6 pilar, level dari matriks (bagian 4).
+11. Risiko bisnis: rantai konsekuensi, 7 pilar, level dari matriks (§4).
 12. Dampak regresi: fitur, modul, data terdampak.
 13. Observability per layer: di mana hasil teramati — UI (layar/elemen), API (operasi/event), DB (tabel/kolom), LOG.
-14. Kebutuhan data uji: akun per role (alias), data awal, data negatif, penyiap data.
+14. Kebutuhan data & lingkungan uji: akun per role (alias), data awal, data negatif, kuota/batas akun, efek yang tidak bisa
+    dibatalkan. **Dicatat, tidak ditanyakan** — `qa_readiness.py tc` menyusunnya menjadi `01-data-requirements.md` setelah TC jadi.
 
 ## 3. Format AC yang dapat diturunkan
 
@@ -40,7 +43,9 @@ jenis apa pun (UI, API, DB, mobile).
 ```
 Hanya tulis layer yang relevan; layer tanpa observability ditulis `N/A` dengan alasan.
 
-## 4. Matriks level risiko (D5) & bobot
+## 4. Risiko & prioritas — satu sumber
+
+### 4.1 Matriks level (D5)
 
 | Impact \ Likelihood | Low | Medium | High |
 | --- | --- | --- | --- |
@@ -49,26 +54,66 @@ Hanya tulis layer yang relevan; layer tanpa observability ditulis `N/A` dengan a
 | Low | Low | Low | Medium |
 
 - Pilar Financial, Compliance, atau keamanan/otorisasi dengan Impact High → minimal **High**.
-- Bobot: Critical 4, High 3, Medium 2, Low 1. Prioritas TC: Critical→P1, High→P2, Medium→P3, Low→P4.
-- Tabel risk register wajib memakai kolom `Risk ID | Failure → Chain → Impact | Impact | Likelihood | Risk Level | Weight | Pillar | Mitigation | Covered by (AC)`.
+- Bobot: Critical 4, High 3, Medium 2, Low 1.
+- Panduan Impact: High = kerugian finansial/kepatuhan/keamanan atau alur inti gagal; Medium = disrupsi dengan workaround; Low = kosmetik.
 
-## 5. Gate sebelum M2
+### 4.2 Prioritas AC/TC
 
-- [ ] Tidak ada aturan/angka/menu tanpa label sumber.
-- [ ] 14 dimensi terisi atau N/A beralasan.
-- [ ] Setiap AC punya expected teramati di minimal satu layer.
-- [ ] Setiap risiko Critical/High terhubung ke minimal satu AC.
-- [ ] Pertanyaan terbuka tercatat dengan dampak dan AC yang terblokir (`01-questions.md`).
-- [ ] Konflik antar sumber (PRD vs UI-LIVE vs screenshot) diputuskan user atau dicatat sebagai Q.
+| Aturan (diterapkan berurutan) | Prioritas |
+| --- | --- |
+| Alur utama (happy path) yang memindahkan uang, mengubah hak akses, atau menegakkan keamanan/otorisasi inti | **P1** |
+| Risiko Critical | P1 |
+| Risiko High | P2 |
+| Risiko Medium | P3 |
+| Risiko Low / kosmetik | P4 |
+
+Tidak ada tabel prioritas lain di skill. Bila satu prioritas >50% AC/TC, tinjau ulang Likelihood (biasanya terlalu seragam).
+
+### 4.3 Pilar dampak (7)
+
+Financial, Operational, Customer, Compliance, Reputational, Support, dan **Efek samping eksekusi** — akibat menjalankan tes itu
+sendiri: pesan/OTP terkirim ke orang nyata, saldo/kuota terpotong, data yang tidak bisa dihapus, efek terjadwal, perubahan
+konfigurasi bersama. Risiko pilar ini tidak menaikkan prioritas produk, tetapi wajib tercatat karena menentukan kelas
+`integration`, `Resources`, dan `Window` di test case.
+
+Kolom risk register: `Risk ID | Failure → Chain → Impact | Impact | Likelihood | Risk Level | Weight | Pillar | Mitigation | Covered by (AC)`.
+
+## 5. Kedalaman & gate sebelum M2
+
+Kedalaman dipilih di `00-scope.md` (`qa_feature.py init <fitur> --depth lite|standard|full`).
+
+| Gate | Lite (hotfix/bugfix kecil) | Standard | Full (finansial/keamanan/fitur besar) |
+| --- | --- | --- | --- |
+| Label sumber pada setiap klaim | wajib | wajib | wajib |
+| 14 dimensi | tersentuh; `N/A` boleh tanpa uraian | penuh | penuh |
+| Risk register | opsional | wajib | wajib + rantai konsekuensi per risiko |
+| AC P1/P2 punya expected teramati | wajib | wajib | wajib |
+| Risiko Critical/High → AC | — | wajib | wajib |
+| Adversarial (di M2) | — | ≥3 | ≥5 |
+| Ukuran suite (panduan) | ≤15 TC | sesuai AC | sesuai AC; peringatan bila >80 TC |
+| Strategi eksekusi (M3) | W0 + W1 | W0–W4 | W0–W5 + jadwal & resources |
+| Pertanyaan terbuka tercatat dengan AC terblokir | wajib | wajib | wajib |
+| Konflik antar-sumber diputuskan atau jadi Q | wajib | wajib | wajib |
 
 ## 6. Format `01-questions.md`
 
-| Q-ID | Dimensi | AC/Section | Pertanyaan & konteks | Dampak bila tidak dijawab | AC terblokir | Status | Jawaban | Tanggal jawab |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-Status: `Open` / `Answered` / `Waived`. Saat dijawab: perbarui analisa (label `[PM Q-xx]`) dan tandai TC yang `Covers` Q itu `needs-update`.
+| Q-ID | Pemilik | Dimensi | AC/Section | Pertanyaan & konteks | Dampak bila tidak dijawab | AC terblokir | Status | Jawaban | Tanggal jawab |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+- **Pemilik**: `PM/BE` (perilaku produk & aturan bisnis) atau `DEV` (implementasi, nama elemen, kode error, kontrak teknis).
+  Pertanyaan data/akun **tidak** masuk sini — dicatat di dimensi 14.
+- Status: `Open` / `Answered` / `Waived`. Saat dijawab: perbarui analisa (label `[PM Q-xx]`/`[BE Q-xx]`/`[DEV Q-xx]`) dan tandai TC yang
+  `Covers` Q itu `needs-update`.
 
 ## 7. Header versi (wajib di awal `01-analysis.md`)
 
 ```
-> Versi: 1.0 | Sumber: <nama file> (versi/tanggal/hash) | Alias: <ALIAS> | Penulis: <runner> | Tanggal: YYYY-MM-DD
+> Versi: 1.0 | Sumber: <nama file> (versi/tanggal/hash) | Alias: <ALIAS> | Kedalaman: Lite|Standard|Full | Penulis: <runner> | Tanggal: YYYY-MM-DD
 ```
+
+## 8. Struktur `01-analysis.md`
+
+1. Ringkasan fitur & scope · 2. Prasyarat & konfigurasi · 3. Matriks hak akses · 4. Risk register · 5. Logika bisnis, state &
+decision table · 6. NFR, integrasi & error handling · 7. RTM · 8. Dampak regresi · 9. Log klarifikasi (rujuk `01-questions.md`) ·
+10. Acceptance criteria terstruktur (§3) · 11. Observability & kebutuhan data/lingkungan · 12. Checklist 14 dimensi & gate (§5).
+Fitur lama dengan struktur berbeda tetap sah (D-040); validator menilai isi, bukan nomor bagian.

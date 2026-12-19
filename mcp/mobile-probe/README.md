@@ -56,7 +56,7 @@ Opsi:
 | `--use-installed` | off | Pakai build yang sudah terpasang walau versinya berbeda dari APK |
 | `--udid` | auto | Serial device jika lebih dari 1 HP terhubung |
 | `--no-explore-tabs` | off | Jangan eksplorasi app setelah login |
-| `--open-chat` | off | Buka chatroom ke-N di daftar (0 = teratas). Efek samping: pesan ditandai sudah dibaca |
+| `--open-item` | off | Buka item ke-N di daftar layar home (0 = teratas). Efek samping tergantung app (mis. item jadi terbaca). Alias lama: `--open-chat` |
 | `--manual-wait` | `90` | Detik menunggu jika butuh OTP/aksi manual saat login |
 
 Konfigurasi opsional di `.env`: `MOBILE_APP_PACKAGE_STAGING`, `MOBILE_APP_ACTIVITY`, `MOBILE_DEEPLINK_HOST`, `ANDROID_DEVICE_SERIAL`, `APPIUM_URL`.
@@ -73,3 +73,11 @@ Kirim folder hasil ini (atau minta Claude membacanya) untuk menentukan locator p
 
 - Password tidak pernah dicetak ke terminal, laporan, maupun XML.
 - Build Guard: hanya package di allowlist yang berakhiran `.stag` yang boleh dijalankan; jika app keluar ke app lain (browser, WhatsApp), probe mencatat dan kembali ke app staging.
+
+## Grounding terarah (read-only)
+
+- `node snap.mjs` — tangkap layar yang sedang terbuka (manual, tanpa aksi).
+- `node focus.mjs [--tabs Beranda,Profil] [--depth 2] [--others] [--max-min 30]` — telusuri tab tertentu otomatis
+  (default Beranda + Profil, 2 tingkat). Tidak mengetik/submit; label mutasi & link eksternal dilewati; item sensitif
+  (verifikasi, ubah nomor/email/PIN, OTP, 2FA) dicatat "manual" tanpa dibuka; halaman form = daun.
+  Hasil: `projects/<slug>/knowledge/mobile/probe-results/focus_<ts>/index.md` + `navmap.json`.

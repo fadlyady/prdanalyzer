@@ -13,6 +13,11 @@
  * - Writes Dual-Format Output: Hierarchical JSON and Markdown to projects/<slug>/knowledge/web/live-analyzer/<app-name>/
  * - Performs Comparative UI Drift Analysis (Diffing new visit vs previous visit)
  * - Updates latest.json and latest.md pointers
+ *
+ * Opsi khusus aplikasi (tidak ditulis di skrip agar tetap agnostik):
+ *   --popover-trigger "Teks tombol A,Teks B"  tombol yang membuka popover pilihan untuk ditelusuri (env CRAWL_POPOVER_TRIGGERS)
+ *   --reset-path "/path-a,/path-b"           halaman layar-penuh; crawler kembali ke baseUrl sebelum menu berikutnya (env CRAWL_RESET_PATHS)
+ *   Simpan nilai yang dipakai di projects/<slug>/knowledge/web/README.md project tersebut.
  */
 
 const { chromium } = require('playwright');
@@ -259,7 +264,7 @@ async function extractHierarchicalTree(page) {
       });
     });
 
-    // Check prominent standalone action buttons inside sidebar (e.g. "Kirim broadcast")
+    // Check prominent standalone action buttons inside sidebar (mis. tombol aksi utama)
     const actionButtons = sidebar.querySelectorAll('div.px-6 button, [data-sidebar="action"], [data-sidebar="content"] > div > button');
     actionButtons.forEach(btn => {
       const text = btn.innerText.trim().replace(/\n+/g, ' ');
@@ -368,6 +373,10 @@ async function extractPageStructure(page) {
 }
 
 // 5b. Deep Interactive In-Page Exploration (Popovers, Table Row Actions, Drawers & Nested Creation Forms)
+// Konfigurasi crawl khusus aplikasi diberikan lewat argumen/env, bukan ditulis di skrip (agnostik).
+const CRAWL_CFG = { popoverTriggers: [], resetPaths: [] };
+const splitList = (s) => String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+
 async function extractDeepPageFeatures(page, basePageUrl) {
   const deepFeatures = {
     popoverActions: [],
@@ -376,8 +385,10 @@ async function extractDeepPageFeatures(page, basePageUrl) {
   };
 
   try {
-    // 1. Popover Action CTAs (e.g. "Kirim broadcast" on page content)
-    const kirimBtn = page.locator('main button:has-text("Kirim broadcast"), div.flex button:has-text("Kirim broadcast")').first();
+    // 1. Popover Action CTAs: hanya untuk teks tombol yang dikonfigurasi (--popover-trigger / CRAWL_POPOVER_TRIGGERS),
+    //    agar crawler tidak memuat label khas aplikasi tertentu.
+    for (const triggerText of CRAWL_CFG.popoverTriggers) {
+    const kirimBtn = page.locator(`main button:has-text("${triggerText}"), div.flex button:has-text("${triggerText}")`).first();
     if (await kirimBtn.count() > 0 && await kirimBtn.isVisible()) {
       await kirimBtn.click();
       await page.waitForTimeout(600);
@@ -399,7 +410,7 @@ async function extractDeepPageFeatures(page, basePageUrl) {
             await page.waitForTimeout(2000);
             const subPageStruct = await extractPageStructure(page);
             deepFeatures.popoverActions.push({
-              trigger: 'Kirim broadcast',
+              trigger: triggerText,
               optionName: opt,
               url: page.url(),
               path: new URL(page.url()).pathname,
@@ -417,6 +428,7 @@ async function extractDeepPageFeatures(page, basePageUrl) {
           await page.waitForTimeout(1500);
         }
       }
+    }
     }
 
     // 2. Table Row Actions (Gear Icons & Action Menus)
@@ -469,7 +481,7 @@ async function extractDeepPageFeatures(page, basePageUrl) {
       }
     }
 
-    // 3. Modal / Drawer / Sub-page Triggers (e.g. Tambah agen, Tambah divisi, Tambah pelanggan, Buat segmentasi baru, Buat label baru, Buat template)
+    // 3. Modal / Drawer / Sub-page Triggers (mis. "Tambah ...", "Buat ... baru")
     const addTriggerButtons = await page.evaluate(() => {
       const candidates = Array.from(document.querySelectorAll('main button, main a, div.flex button, div.flex a')).filter(b => {
         const text = (b.innerText || '').trim();
@@ -850,6 +862,8 @@ async function main() {
   const specifiedOwnerKey = getArg('--owner-key');
   const targetUrl = getArg('--url');
   const maxPages = parseInt(getArg('--max-pages') || '35', 10);
+  CRAWL_CFG.popoverTriggers = splitList(getArg('--popover-trigger') || process.env.CRAWL_POPOVER_TRIGGERS);
+  CRAWL_CFG.resetPaths = splitList(getArg('--reset-path') || process.env.CRAWL_RESET_PATHS);
 
   const { owners, rawEnv } = getOwnerCredentials();
   const ownerKeys = Object.keys(owners);
@@ -1031,19 +1045,20 @@ async function main() {
 
     console.log(`\n[${pagesData.length + 1}/${Math.min(menuTree.length, maxPages)}] Membuka: \x1b[1m${itemLabel}\x1b[0m`);
 
-    // If it's a sidebar action button (e.g. "Kirim broadcast"), record without clicking in passive crawl mode
+    // If it's a sidebar action button, record without clicking in passive crawl mode
     if (item.type === 'sidebar-action-cta') {
       console.log(`   ℹ [SAFE MODE] Tombol aksi sidebar '${item.title}' dicatat tanpa diklik (mencegah mutasi/popup tak diinginkan).`);
       continue;
     }
 
     try {
-      // If currently on /chatroom or page without sidebar, return to baseUrl to continue CRM menu traversal
+      // Halaman tanpa sidebar, atau path layar-penuh yang dikonfigurasi (--reset-path), -> kembali ke baseUrl
       const currentUrl = page.url();
       const hasSidebar = await page.evaluate(() => {
         return !!(document.querySelector('[data-sidebar="sidebar"]') || document.querySelector('aside'));
       });
-      if (!hasSidebar || (currentUrl.includes('/chatroom') && item.title !== 'Chat room')) {
+      const onResetPath = CRAWL_CFG.resetPaths.some(rp => new URL(currentUrl).pathname.startsWith(rp)) && !(item.href || '').includes(new URL(currentUrl).pathname);
+      if (!hasSidebar || onResetPath) {
         console.log(`   [NAV] Kembali ke ${baseUrl} untuk mengakses menu sidebar...`);
         await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
         await page.waitForTimeout(2000);

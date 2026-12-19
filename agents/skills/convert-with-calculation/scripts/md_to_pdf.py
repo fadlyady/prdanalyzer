@@ -13,9 +13,9 @@ from reportlab.platypus import (
 
 # Import calculation engine
 try:
-    from calc_engine import parse_markdown_metrics
+    from calc_engine import parse_markdown_metrics, draft_guard
 except ImportError:
-    from .calc_engine import parse_markdown_metrics
+    from .calc_engine import parse_markdown_metrics, draft_guard
 
 def clean_for_reportlab(text):
     if not text:
@@ -42,13 +42,13 @@ def clean_for_reportlab(text):
     t = re.sub(r'\x00(\d+)\x00', lambda m: codes[int(m.group(1))], t)
     return t
 
-def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, informed=None):
+def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, informed=None, calc=True):
     with open(md_path, "r", encoding="utf-8") as f:
         full_text = f.read()
         lines = full_text.splitlines()
 
     # Calculate metrics
-    metrics = parse_markdown_metrics(full_text, md_path)
+    metrics = parse_markdown_metrics(full_text, md_path) if calc else None
 
     doc = SimpleDocTemplate(
         pdf_path,
@@ -169,7 +169,7 @@ def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, inform
     story.append(Paragraph("Changelog", h2_style))
     changelog_data = [
         [Paragraph("<b>Version</b>", table_header_style), Paragraph("<b>Date</b>", table_header_style), Paragraph("<b>Description</b>", table_header_style), Paragraph("<b>Update By</b>", table_header_style), Paragraph("<b>Color Mark</b>", table_header_style)],
-        [Paragraph("1.0.0", table_cell_style), Paragraph(current_date, table_cell_style), Paragraph("Initial Document Analysis with Calculated Quality Gate Matrix", table_cell_style), Paragraph(author, table_cell_style), Paragraph("", table_cell_style)]
+        [Paragraph("1.0.0", table_cell_style), Paragraph(current_date, table_cell_style), Paragraph(("Initial Document Analysis with Calculated Quality Gate Matrix" if calc else "Initial Document"), table_cell_style), Paragraph(author, table_cell_style), Paragraph("", table_cell_style)]
     ]
     cl_tbl = Table(changelog_data, colWidths=[60, 90, 205, 110, 50])
     cl_tbl.setStyle(TableStyle([
@@ -201,32 +201,33 @@ def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, inform
     story.append(app_tbl)
     story.append(Spacer(1, 10))
 
-    # Executive Calculated Quality Gate Scorecard
-    story.append(Paragraph("Test Design Readiness Scorecard (Calculated)", h2_style))
-    scorecard_data = [[Paragraph(f"<b>{h}</b>", table_header_style) for h in ["Quality Gate Metric", "Measured Value", "Target Standard", "Compliance Status"]]]
-    for i, row in enumerate(metrics['scorecard_rows']):
-        sty = table_header_style if i == len(metrics['scorecard_rows']) - 1 else table_cell_style
-        scorecard_data.append([Paragraph(clean_for_reportlab(str(c)), sty) for c in row])
-    sc_tbl = Table(scorecard_data, colWidths=[180, 140, 110, 85])
-    sc_tbl.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#00FFFF')),
-        ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#E6F7FF')),
-        ('BOX', (0, 0), (-1, -1), 0.8, colors.black),
-        ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.black),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
-    ]))
-    story.append(sc_tbl)
-    story.append(Spacer(1, 6))
+    if calc:  # --no-calc: konversi saja, tanpa scorecard (pengganti skill convert-document, D-043)
+        # Executive Calculated Quality Gate Scorecard
+        story.append(Paragraph("Test Design Readiness Scorecard (Calculated)", h2_style))
+        scorecard_data = [[Paragraph(f"<b>{h}</b>", table_header_style) for h in ["Quality Gate Metric", "Measured Value", "Target Standard", "Compliance Status"]]]
+        for i, row in enumerate(metrics['scorecard_rows']):
+            sty = table_header_style if i == len(metrics['scorecard_rows']) - 1 else table_cell_style
+            scorecard_data.append([Paragraph(clean_for_reportlab(str(c)), sty) for c in row])
+        sc_tbl = Table(scorecard_data, colWidths=[180, 140, 110, 85])
+        sc_tbl.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#00FFFF')),
+            ('BACKGROUND', (0, -1), (-1, -1), colors.HexColor('#E6F7FF')),
+            ('BOX', (0, 0), (-1, -1), 0.8, colors.black),
+            ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.black),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ]))
+        story.append(sc_tbl)
+        story.append(Spacer(1, 6))
 
-    esc = lambda t: str(t).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
-    verdict_text = f"<b>Ringkasan:</b> <font color='{metrics['verdict_color']}'><b>[{metrics['verdict']}]</b></font> — {esc(metrics['verdict_desc'])}"
-    story.append(Paragraph(verdict_text, body_style))
-    story.append(Paragraph("<i>Catatan: Test Design Readiness menilai kesiapan analisa &amp; test case, BUKAN verdict rilis. "
-                           "Verdict rilis (GO / CONDITIONAL GO / NO-GO) hanya dari hasil eksekusi yang sudah direview.</i>", body_style))
-    for w in (metrics.get('warnings') or [])[:15]:
-        story.append(Paragraph(f"⚠ {esc(w)}", body_style))
-    story.append(Spacer(1, 10))
+        esc = lambda t: str(t).replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        verdict_text = f"<b>Ringkasan:</b> <font color='{metrics['verdict_color']}'><b>[{metrics['verdict']}]</b></font> — {esc(metrics['verdict_desc'])}"
+        story.append(Paragraph(verdict_text, body_style))
+        story.append(Paragraph("<i>Catatan: Test Design Readiness menilai kesiapan analisa &amp; test case, BUKAN verdict rilis. "
+                               "Verdict rilis (GO / CONDITIONAL GO / NO-GO) hanya dari hasil eksekusi yang sudah direview.</i>", body_style))
+        for w in (metrics.get('warnings') or [])[:15]:
+            story.append(Paragraph(f"⚠ {esc(w)}", body_style))
+        story.append(Spacer(1, 10))
 
     def render_pdf_table(headers, rows):
         if not headers and not rows:
@@ -335,7 +336,7 @@ def convert_md_to_pdf(md_path, pdf_path, contributor=None, approver=None, inform
 
     os.makedirs(os.path.dirname(os.path.abspath(pdf_path)), exist_ok=True)
     doc.build(story)
-    print(f"Successfully converted MD to PDF with calculations: {pdf_path}")
+    print(f"Successfully converted MD to PDF{' with calculations' if calc else ' (tanpa perhitungan)'}: {pdf_path}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Convert Markdown QA Analysis to Standard PDF with Calculations")
@@ -344,5 +345,12 @@ if __name__ == "__main__":
     parser.add_argument("--contributor", default=None, help="Contributor name")
     parser.add_argument("--approver", default=None, help="Approver names")
     parser.add_argument("--informed", default=None, help="Informed stakeholders")
+    parser.add_argument("--no-calc", action="store_true", help="Konversi saja tanpa scorecard perhitungan")
+    parser.add_argument("--allow-draft", action="store_true", help="Izinkan dokumen berlabel DRAFT (bahan internal; nama output diberi _DRAFT)")
     args = parser.parse_args()
-    convert_md_to_pdf(args.input_md, args.output_pdf, args.contributor, args.approver, args.informed)
+    with open(args.input_md, encoding="utf-8") as _f:
+        _is_draft = draft_guard(_f.read(), args.allow_draft)
+    if _is_draft and "DRAFT" not in os.path.basename(args.output_pdf).upper():
+        _b, _e = os.path.splitext(args.output_pdf); args.output_pdf = _b + "_DRAFT" + _e
+        print("[PERINGATAN] Dokumen DRAFT — output diberi akhiran _DRAFT dan tidak untuk dibagikan sebagai final.")
+    convert_md_to_pdf(args.input_md, args.output_pdf, args.contributor, args.approver, args.informed, calc=not args.no_calc)

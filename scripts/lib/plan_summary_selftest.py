@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Selftest kesepakatan eksekusi: qa_plan.py (1 run = 1 role, kriteria masuk, data yang sudah ada harus tertulis di skenario,
 langkah plan <-> langkah TC) dan qa_feature_summary.py (gabungan run per role). Workspace uji: projects/ZZ_SELFTEST_PLAN/ (dihapus)."""
-import json, os, shutil, subprocess, sys
+import json, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE))
-PROJ = os.path.join(ROOT, 'projects', 'ZZ_SELFTEST_PLAN'); W = os.path.join(PROJ, 'features'); F = os.path.join(W, 'feat')
+DROOT = tempfile.mkdtemp(prefix='qa-plansum-'); os.environ['QA_DATA_ROOT'] = DROOT  # data uji di folder sementara
+PROJ = os.path.join(DROOT, 'projects', 'ZZ_SELFTEST_PLAN'); W = os.path.join(PROJ, 'features'); F = os.path.join(W, 'feat')
 P = N = 0
 
 
@@ -15,7 +16,7 @@ def ok(c, m):
 
 
 def run(*a):
-    return subprocess.run(['python3', *a], cwd=ROOT, capture_output=True, text=True, env={**os.environ, 'QA_ACTIVE_PROFILE': 'ZZ_SELFTEST_PLAN'})
+    return subprocess.run(['python3', *a], cwd=ROOT, capture_output=True, text=True, env={**os.environ, 'QA_ACTIVE_PROFILE': 'ZZ_SELFTEST_PLAN', 'QA_DATA_ROOT': DROOT})
 
 
 shutil.rmtree(PROJ, ignore_errors=True); os.makedirs(os.path.join(F, 'runs'))
@@ -63,7 +64,7 @@ TC = """# t
   - [UI] Y
 """
 open(os.path.join(F, '02-testcases.md'), 'w').write(TC)
-tcf = os.path.relpath(os.path.join(F, '02-testcases.md'), ROOT)
+tcf = os.path.join(F, '02-testcases.md')  # absolut: data uji di QA_DATA_ROOT sementara
 r = run('scripts/qa_plan.py', 'init', tcf, '--platform', 'web')
 ok(r.returncode != 0 and '1 run = 1 role' in (r.stdout + r.stderr), 'plan: file multi-role tanpa --role -> ditolak (1 run = 1 role)')
 r = run('scripts/qa_plan.py', 'init', tcf, '--platform', 'web', '--role', 'owner', '--mode', 'full')
@@ -103,7 +104,7 @@ ok(sm['existing_data_changes'] and 'Pelanggan Lama' in sm['existing_data_changes
 def mkrun(rid, role, platform, items, when):
     d = os.path.join(F, 'runs', rid); os.makedirs(d, exist_ok=True)
     json.dump({'run_role': role, 'environment': 'Staging Android' if platform == 'android' else 'Staging', 'roles': {role: items}}, open(os.path.join(d, 'report_data.json'), 'w'))
-    return {'run_id': rid, 'path': os.path.relpath(d, ROOT), 'type': 'mobile' if platform == 'android' else None, 'finished_at': when}
+    return {'run_id': rid, 'path': os.path.relpath(d, DROOT), 'type': 'mobile' if platform == 'android' else None, 'finished_at': when}
 runs = [mkrun('r1', 'owner', 'web', [{'id': 'ALL-T-FLT-POS-001', 'status': 'FAILED'}, {'id': 'WEB-T-ACT-POS-002', 'status': 'PASSED'}, {'id': 'WEB-T-Q-POS-004', 'status': 'NOT IN SCOPE'}], '2026-11-27T01:00:00'),
         mkrun('r2', 'owner', 'web', [{'id': 'ALL-T-FLT-POS-001', 'status': 'PASSED'}], '2026-11-27T02:00:00'),
         mkrun('r3', 'agent', 'web', [{'id': 'ALL-T-FLT-POS-001', 'status': 'PASSED (LOW CONFIDENCE)'}], '2026-11-27T03:00:00')]
@@ -118,5 +119,5 @@ ok(web_owner['status'] == 'PASSED' and web_owner['run_id'] == 'r2', 'summary fit
 ok(row['WEB-T-ACT-POS-002']['status'] == 'PASSED', 'summary fitur: TC satu role lolos -> PASSED')
 ok(row['WEB-T-Q-POS-004']['status'] == 'BLOCKED' and 'Q-07' in row['WEB-T-Q-POS-004']['notes'], 'summary fitur: TC menunggu PM tanpa hasil -> BLOCKED + alasan (NOT IN SCOPE run lain diabaikan)')
 ok(S['verdict']['verdict'] in ('CONDITIONAL GO', 'NO-GO', 'INSUFFICIENT DATA') and S['verdict']['verdict'] != 'GO', f"summary fitur: verdict tidak GO selama ada role belum diuji ({S['verdict']['verdict']})")
-shutil.rmtree(PROJ, ignore_errors=True)
+shutil.rmtree(DROOT, ignore_errors=True)
 print(f'\n{P} PASS, {N} FAIL'); sys.exit(1 if N else 0)
