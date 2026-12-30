@@ -5,7 +5,8 @@
 
 Memeriksa: header versi, label sumber di AC & risk register, checklist 14 dimensi, expected teramati untuk AC P1/P2,
 level risiko sesuai matriks D5, risiko Critical/High punya AC, rantai konsekuensi (Full), PENDING Q-xx tercatat di
-01-questions.md, kolom Pemilik pertanyaan, dan sebaran prioritas. Exit 1 bila ada error. Hanya membaca; tidak mengubah file.
+01-questions.md, kolom Pemilik pertanyaan, sebaran prioritas, inventaris sumber terpetakan ke AC (D-053), expected sementara
+untuk AC yang menunggu pertanyaan (D-054), dan versi .docx pendamping (D-057). Exit 1 bila ada error. Hanya membaca; tidak mengubah file.
 """
 import json, os, re, sys
 
@@ -108,7 +109,9 @@ def check(fdir, depth=None):
             errs.append(f"{a['id']}: tanpa label sumber.")
         layers = LAYER.findall(a['expected'])
         if re.search(r'PENDING\s+Q-|\[ASUMSI\]', a['expected']) and not layers:
-            continue  # AC tertahan pertanyaan: TC turunan Blocked by
+            # D-054 (L2): pertanyaan terbuka tetap butuh expected sementara agar TC turunan bisa dijalankan sambil konfirmasi
+            warns.append(f"{a['id']}: expected hanya PENDING/ASUMSI — tulis expected sementara per layer (hasil terbaik dari sumber/asumsi) di samping label.")
+            continue
         if a['prio'] in ('P1', 'P2') and not layers:
             errs.append(f"{a['id']} ({a['prio']}): expected tanpa layer teramati ([UI]/[API]/[DB]/[LOG]).")
         elif not layers and 'n/a' not in a['expected'].lower():
@@ -177,7 +180,38 @@ def check(fdir, depth=None):
     if qh and col(qh, 'pemilik', 'owner') is None:
         warns.append('01-questions.md belum punya kolom Pemilik (PM/BE vs DEV) — format v2 §6.')
     info['pending'] = len(pend)
+
+    # --- inventaris sumber (D-053, L1) ---
+    ip = qa_paths.artifact(fdir, 'source_inventory')
+    if os.path.exists(ip):
+        import source_inventory as si  # noqa: E402
+        rows = si.parse(open(ip, encoding='utf-8').read())
+        e2, w2 = si.check_analysis(rows, {a['id'] for a in ac_rows})
+        errs += e2; warns += w2; info['inventory'] = len(rows)
+    elif strict:
+        warns.append('Inventaris sumber belum ada — buat dengan `qa_source_inventory.py scan <folder fitur> --write` lalu petakan ke AC (D-053).')
+
+    # --- artefak turunan (.docx) harus sama versi dengan Markdown-nya (D-057, L6) ---
+    for key in ('analysis', 'questions'):
+        mdp = qa_paths.artifact(fdir, key); dp = os.path.splitext(mdp)[0] + '.docx'
+        if os.path.exists(mdp) and os.path.exists(dp):
+            mv = re.search(r'Versi\s*:\s*([\w.]+)', open(mdp, encoding='utf-8').read())
+            dv = _docx_version(dp)
+            if mv and dv and mv.group(1) != dv:
+                warns.append(f'{os.path.basename(dp)} masih versi {dv}, Markdown versi {mv.group(1)} — buat ulang .docx.')
+            elif mv and not dv and os.path.getmtime(dp) < os.path.getmtime(mdp):
+                warns.append(f'{os.path.basename(dp)} lebih lama dari Markdown-nya — buat ulang .docx.')
     return errs, warns, info
+
+
+def _docx_version(path):
+    try:
+        import zipfile
+        x = zipfile.ZipFile(path).read('word/document.xml').decode('utf-8', 'replace')
+        m = re.search(r'Versi\s*:\s*([\w.]+)', re.sub(r'<[^>]+>', '', x))
+        return m.group(1) if m else None
+    except Exception:
+        return None
 
 
 def main(a):

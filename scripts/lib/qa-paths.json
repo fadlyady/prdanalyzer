@@ -37,6 +37,7 @@
   "_doc_artifacts": "Nama dasar artefak fitur (standards/artifacts.md). Nama file = artifact_pattern; membaca nama dasar lama tetap didukung. Pakai qa_paths.artifact(feature_dir, kunci).",
   "artifacts": {
     "scope": "00-scope.md",
+    "source_inventory": "01-source-inventory.md",
     "analysis": "01-analysis.md",
     "questions": "01-questions.md",
     "data_req": "01-data-requirements.md",
@@ -44,7 +45,8 @@
     "testcases_xlsx": "02-testcases.xlsx",
     "readiness": "02-readiness.md",
     "exec_plan_md": "03-execution-plan.md",
-    "exec_plan_xlsx": "03-execution-plan.xlsx"
+    "exec_plan_xlsx": "03-execution-plan.xlsx",
+    "flow_review": "04-flow-review.md"
   },
   "artifact_pattern": "{prefix}_{feature}_{name}",
   "fixtures": "runner-skill/testcase-support/fixtures",

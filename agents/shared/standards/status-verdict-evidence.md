@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `PASSED` | Semua layer dalam scope tervalidasi, confidence tinggi | positif |
 | `PASSED (LOW CONFIDENCE)` | Lolos via fuzzy/koordinat/penilaian visual | P1/P2 → maks. Conditional |
-| `PARTIAL TEST WITH REASON` | Layer dalam scope dicoba tetapi tidak tuntas (mutasi diblokir, locator ambigu); sebut layernya | P1/P2 → maks. Conditional |
+| `PARTIAL TEST WITH REASON` | Layer dalam scope dicoba tetapi tidak tuntas (mutasi diblokir, locator ambigu); sebut layernya. Juga: hasil berbeda dari **expected sementara** (`[PENDING Q-xx]`/`[ASUMSI]`, field `Konfirmasi`) — tunggu jawaban, lalu tetapkan PASSED/FAILED (D-054) | P1/P2 → maks. Conditional |
 | `FAILED` | TC **dijalankan** dan Expected tidak terpenuhi; wajib `failure_category`: product / script / environment / data | hanya `product` = defect |
 | `BLOCKED` | TC **tidak dijalankan / tidak selesai**: Q-PM terbuka, asumsi, data/akun belum siap, binding belum ada, environment down (target tak bisa diakses, browser putus), login gagal / akun tidak bisa dipastikan, langkah tak dikenali, navigasi tak sampai | P1/P2 → maks. Conditional |
 | `NOT IN SCOPE` | Layer/TC sengaja tidak dipilih untuk run ini | tidak; tercatat di scope |

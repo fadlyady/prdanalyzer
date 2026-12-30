@@ -20,6 +20,8 @@ terhadap kontrak ini **saat dibuat** (Tool A): `python3 scripts/qa_tc_selfcheck.
   - `Q-xx (binding layer DB/LOG saja)` → UI tetap dijalankan;
   - `Q-xx (binding android saja)` / `(binding ios saja)` / `(binding mobile saja)` → hanya run platform itu yang tertahan.
   Bentuk keterangan lain dalam kurung **tidak** dikenali dan menahan TC sepenuhnya.
+- `Konfirmasi: Q-xx` **tidak** menahan TC (D-054): TC dijalankan; baris Expected berlabel `[PENDING Q-xx]`/`[ASUMSI …]` yang tidak
+  sesuai dicatat `PARTIAL TEST WITH REASON` (menunggu konfirmasi), bukan FAILED, sampai pertanyaan dijawab.
 - `Depends on` menunjuk ID yang ada; TC bergantung ikut BLOCKED bila induknya tidak PASSED.
 
 ## 3. Mutasi

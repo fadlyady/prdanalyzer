@@ -24,19 +24,20 @@ Acuan: `agents/shared/CORE_RULES.md`, `agents/shared/DECISIONS.md`, `agents/shar
 
 | | Artefak |
 | --- | --- |
-| Masukan | `runner-skill/doc-analyzer/review-templates/*` (xlsx/md/docx), `runs/<run>/review.json` + laporan `_REVIEWED`, `runs/<run>/triage.md`, `01-questions.md` (jawaban baru), laporan bug escape dari user |
+| Masukan | `04-flow-review.md` per fitur (review flow: berjalan baik / kurang pas, D-060), `runner-skill/doc-analyzer/review-templates/*` (xlsx/md/docx), `runs/<run>/review.json` + laporan `_REVIEWED`, `runs/<run>/triage.md`, `01-questions.md` (jawaban baru), laporan bug escape dari user |
 | Artefak ditinjau | `projects/<slug>/features/<fitur>/` — `00-scope.md`, `01-analysis.md`, `02-testcases.md`, `03-execution-plan.md`, plan & run; dokumen sumber `00-source/`; `projects/<slug>/knowledge/` |
 | Keluaran | entri learning (`runner-skill/testcase-support/qa-learnings.md` generik / `projects/<slug>/learnings.md` spesifik), perubahan yang disetujui di skrip/standar/skill/knowledge/TC, entri `agents/shared/DECISIONS.md`, ringkasan ke user |
 
 ## Langkah
 
-1. **Kumpulkan masukan.** `python3 scripts/qa_review.py --pending` (run yang dikoreksi/belum direview), cari file baru di
+1. **Kumpulkan masukan.** `python3 scripts/qa_flow_review.py <folder fitur>` (sinyal flow + catatan "Kurang pas" di `04-flow-review.md`),
+   `python3 scripts/qa_review.py --pending` (run yang dikoreksi/belum direview), cari file baru di
    `review-templates/`, baca `review.json` yang mengubah status, `triage.md` dengan kategori `script`/`environment` berulang
    ≥2 run, dan jawaban PM baru. **Satu jeda konfirmasi** ke user: daftar masukan + artefak yang akan ditinjau.
 2. **Triangulasi.** Untuk setiap temuan, bandingkan masukan dengan analisa, test case, rencana/plan, dan dokumen sumber:
    aturan bisnis yang terlewat, BVA/skenario yang hilang, expected yang tidak teramati, grounding UI yang salah, langkah plan
    atau data uji yang keliru. Jalankan validator terkait agar temuan berbasis keluaran skrip:
-   `python3 scripts/qa_analysis_check.py <folder fitur>`, `python3 scripts/qa_tc_selfcheck.py <02-testcases.md>`,
+   `python3 scripts/qa_analysis_check.py <folder fitur>`, `python3 scripts/qa_tc_selfcheck.py <02-testcases.md>`, `python3 scripts/qa_tc_quality.py <02-testcases.md>`,
    `python3 scripts/qa_exec_plan.py check <folder fitur>`, `python3 scripts/qa_plan.py validate <plan>`.
 3. **Klasifikasi.** Sumber & bobot otoritas, severity 4/3/2/1, fase miss-path, kategori gap (`references/authority-and-phases.md`).
    Bug escape (CRITICAL) wajib 5-Whys sampai fase asal.
@@ -63,6 +64,8 @@ Acuan: `agents/shared/CORE_RULES.md`, `agents/shared/DECISIONS.md`, `agents/shar
   mengganti, bukan menambah pengecualian.
 - **Otoritas dihormati, tetapi keputusan di user.** PM menentukan aturan bisnis, Tech Lead kontrak teknis; perubahan alat dan
   standar tetap disetujui user. Jangan mengubah analisa/TC baseline yang terkunci.
+- **Yang berjalan baik juga dicatat.** Di review flow, aturan yang terbukti membantu ditulis di "Berjalan baik" agar tidak ikut
+  diganti saat memperbaiki yang kurang pas.
 - **Koreksi status dari review adalah data.** `review.json` yang mengubah FAILED/LOW/PARTIAL menunjukkan runner, plan, atau
   TC yang perlu diperbaiki — bukan sekadar catatan.
 - **Tanpa data aplikasi di learning generik.** Nama aplikasi, host, akun, nomor, dan data uji hanya di learning project (lokal).

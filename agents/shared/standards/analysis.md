@@ -1,4 +1,4 @@
-# Standar Analisa (M1) — Definition of Done (v2, 2026-12-16)
+# Standar Analisa (M1) — Definition of Done (v3, 2026-12-30)
 
 Analisa selesai bila setiap klaim bersumber, 14 dimensi tersentuh sesuai kedalaman, dan setiap AC bisa langsung diturunkan
 ke test case jenis apa pun (UI, API, DB, mobile). Diperiksa oleh `python3 scripts/qa_analysis_check.py <folder fitur>`.
@@ -12,10 +12,11 @@ ke test case jenis apa pun (UI, API, DB, mobile). Diperiksa oleh `python3 script
 | `[UI-SHOT <file>]` | Screenshot/mockup manual bertanggal | Ya, bila tidak bertentangan dengan UI-LIVE |
 | `[API <spec#op>]` / `[DB <schema>]` | Kontrak/skema resmi di `knowledge/api|db` | Ya |
 | `[PM Q-xx]` / `[BE Q-xx]` / `[DEV Q-xx]` | Jawaban pemilik tercatat (DEV = dari kode/implementasi) | Ya |
-| `[ASUMSI]` | Disimpulkan analis, belum dikonfirmasi | Tidak — TC turunan ditandai `Blocked by: assumption` |
-| `[PENDING Q-xx]` | Pertanyaan terbuka | Tidak — TC turunan `Blocked by: Q-xx` |
+| `[ASUMSI]` / `[ASUMSI QA: <alasan>]` | Disimpulkan analis, belum dikonfirmasi | Ya, sebagai **expected sementara** — TC turunan Ready + `Konfirmasi` (D-054) |
+| `[PENDING Q-xx]` | Pertanyaan terbuka | Ya, bila ditemani nilai terbaik (dari sumber lain/asumsi) — TC turunan Ready + `Konfirmasi: Q-xx`; Draft hanya bila skenario tidak bisa dijalankan (`standards/testcase.md` §6) |
 
-Yang tidak jelas ditulis `[PENDING Q-xx]`; tidak ada "nilai default netral" yang menyerupai fakta.
+Yang tidak jelas ditulis `[PENDING Q-xx]` **bersama** nilai terbaik yang bisa diturunkan, mis. `[UI] banner tampil di ≥90% [ASUMSI QA: batas inklusif] [PENDING Q-02]`.
+Nilai sementara selalu berlabel, jadi tidak menyerupai fakta; yang dilarang adalah nilai tanpa label.
 
 ## 2. Dimensi wajib (isi, atau `N/A — <alasan>`)
 
@@ -94,6 +95,7 @@ Kedalaman dipilih di `00-scope.md` (`qa_feature.py init <fitur> --depth lite|sta
 | Strategi eksekusi (M3) | W0 + W1 | W0–W4 | W0–W5 + jadwal & resources |
 | Pertanyaan terbuka tercatat dengan AC terblokir | wajib | wajib | wajib |
 | Konflik antar-sumber diputuskan atau jadi Q | wajib | wajib | wajib |
+| Inventaris sumber (`01-source-inventory.md`): setiap AC, aturan, contoh & skenario uji resmi dipetakan ke AC atau dikecualikan beralasan (D-053) | disarankan | wajib | wajib |
 
 ## 6. Format `01-questions.md`
 
@@ -117,3 +119,17 @@ Kedalaman dipilih di `00-scope.md` (`qa_feature.py init <fitur> --depth lite|sta
 decision table · 6. NFR, integrasi & error handling · 7. RTM · 8. Dampak regresi · 9. Log klarifikasi (rujuk `01-questions.md`) ·
 10. Acceptance criteria terstruktur (§3) · 11. Observability & kebutuhan data/lingkungan · 12. Checklist 14 dimensi & gate (§5).
 Fitur lama dengan struktur berbeda tetap sah (D-040); validator menilai isi, bukan nomor bagian.
+
+## 9. Inventaris sumber (D-053)
+
+Cakupan dicek dari **dokumen sumber**, bukan hanya dari AC. Sebelum menulis AC: `python3 scripts/qa_source_inventory.py scan <folder fitur> --write`
+membuat draf daftar kandidat (AC dokumen, contoh, skenario di bagian testing). Analis melengkapi butir yang tidak tertangkap
+(aturan dalam paragraf, rumus, tabel status, keputusan PM), lalu mengisi kolom AC setiap baris: `AC-xx`, atau pengecualian
+beralasan (`out-of-scope:`, `dev-only:`, `bukan-requirement:`, `duplikat SRC-xxx`). Di M2 kolom TC diisi untuk jenis `contoh` dan
+`skenario-uji` — skenario resmi selalu punya TC sendiri. Inventaris tetap utuh walau percakapan/ringkasan kerja hilang, jadi menjadi
+acuan saat membaca ulang. Diperiksa `qa_analysis_check.py` (M1) dan `qa_tc_quality.py` (M2).
+
+## 10. Artefak turunan
+
+Bila `01-analysis.md`/`01-questions.md` punya pendamping `.docx` (atau ekspor lain), ekspor ulang di langkah yang sama setiap kali
+Markdown berubah; versi di header harus sama (diperiksa `qa_analysis_check.py`, D-057).
