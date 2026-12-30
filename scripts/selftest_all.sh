@@ -17,6 +17,7 @@ run python3 scripts/lib/exec_plan_selftest.py
 run python3 scripts/lib/analysis_check_selftest.py
 run python3 scripts/lib/knowledge_selftest.py
 run python3 scripts/lib/selfcheck_selftest.py
+run python3 scripts/lib/tc_quality_selftest.py
 run python3 scripts/lib/plan_wave_selftest.py
 run python3 scripts/lib/review_close_selftest.py
 run python3 scripts/qa_skill_lint.py --quiet

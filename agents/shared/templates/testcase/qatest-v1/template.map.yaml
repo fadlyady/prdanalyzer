@@ -29,4 +29,8 @@ domains:
   priority: [Critical, High, Normal, Low]
   type: [Functional, Edge Case, Happy Path, Critical Path]
   status: [ready, draft, deprecated]
+extra_columns:               # D-052: kolom tambahan di kanan template (bukan kolom upload), diisi dari baris `Eksekusi` (qa_exec_plan.py build)
+  - {header: Prioritas Eksekusi, from: plan.wave}   # W0 - Smoke … W5 - Eksploratif (filter prioritas rencana testing)
+  - {header: Urutan Eksekusi, from: plan.order}     # nomor urut global di 03-execution-plan
+  - {header: Hari Eksekusi, from: plan.day}         # hari jadwal
 result_column: {header: Status Hasil Uji}   # D-038: hasil uji terbaru per TC (qa_tc_status.py); null = tidak ditulis

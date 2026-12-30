@@ -23,7 +23,7 @@ Acuan tertinggi: `agents/shared/FOUNDATION.md` dan `agents/shared/CORE_RULES.md`
 
 | | Artefak (folder `projects/<slug>/features/<fitur>/`, nama `<prefix>_<fitur>_<nama>`) |
 | --- | --- |
-| Masukan | `00-scope.md` (kedalaman, target eksekusi), `01-analysis.md` (AC, risiko, prioritas), `01-questions.md`, dokumen sumber di `00-source/` |
+| Masukan | `00-scope.md` (kedalaman, target eksekusi, **Konteks eksekusi**), `01-source-inventory.md`, `01-analysis.md` (AC, risiko, prioritas), `01-questions.md`, dokumen sumber di `00-source/` |
 | Knowledge | `projects/<slug>/knowledge/{web,mobile,api,db}/`, `projects/<slug>/context/` (glossary, RBAC), `projects/<slug>/resources.yaml`, `runner-skill/testcase-support/qa-learnings.md` |
 | Keluaran | `02-testcases.md` (kanonik), `02-testcases.xlsx` (template repo), `01-data-requirements.md`, `03-execution-plan.md/.xlsx` |
 
@@ -32,8 +32,10 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
 
 ## Langkah
 
-1. **Baca sumber.** `00-scope.md`, seluruh `01-analysis.md` (AC, matriks risiko, pilar, asumsi, Q-xx terbuka) dan dokumen
-   sumber. Skenario/sampel uji yang tertulis resmi di PRD/TRD masuk 100% sebagai baseline. Catat AC yang masih `[PENDING Q-xx]`.
+1. **Baca sumber.** `00-scope.md`, `01-source-inventory.md`, seluruh `01-analysis.md` (AC, matriks risiko, pilar, asumsi, Q-xx
+   terbuka) dan dokumen sumber. Setiap butir inventaris berjenis `contoh`/`skenario-uji` (skenario/sampel uji resmi PRD/TRD) mendapat
+   TC sendiri dan ID-nya ditulis di kolom TC inventaris; bagian sumbernya dibaca ulang dari file, bukan dari ringkasan. Catat AC
+   yang masih `[PENDING Q-xx]` beserta expected sementaranya.
 2. **Baca template & strategi.** Jalankan `python3 scripts/tc_template.py check` (harus OK) dan
    `python3 scripts/tc_template.py describe`. Field yang wajib diisi dan domain nilainya diambil dari keluaran `describe`,
    bukan dari daftar kolom tetap. Kolom template bertanda `from: ai` ditulis sebagai `- **X <kolom>**:` sesuai instruksinya.
@@ -44,15 +46,21 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
    - usulan TC smoke (alur dasar, ±5–10% suite, tanpa integrasi eksternal);
    - kebijakan eksekusi: TC yang menyentuh sistem luar/manipulasi data dijalankan di W4, pengecualian `core (alasan: …)` bila
      integrasi adalah inti fitur; layer yang realistis diuji (UI saja, atau + DB/API);
-   - konflik grounding UI yang belum terjawab.
+   - konflik grounding UI yang belum terjawab;
+   - **Konteks eksekusi** bila `00-scope.md` belum mengisinya: mode default (manual/auto/campuran), pelaku per aksi (role UI, tester
+     API/DB, tim lain), sumber akun, kebijakan data default, acuan bila dokumen berbeda, pihak yang perlu mendukung run.
+     Jawaban ditulis ke `00-scope.md › Konteks eksekusi` (dipakai untuk `Mode`, role, dan tag `butuh-<pihak>` per TC).
    Bila user tidak ada: pakai usulan sendiri, tulis keputusannya di header file, lanjut.
-5. **Tulis `02-testcases.md`.** Ikuti `standards/testcase.md` dan `references/coverage-and-bva.md`. Setiap TC memuat:
+5. **Tulis `02-testcases.md`.** Ikuti `standards/testcase.md` (terutama §6 expected sementara, §7 bahasa & bagian `## Istilah`,
+   §8 penggabungan) dan `references/coverage-and-bva.md`. Mulai file dengan bagian `## Istilah`. Setiap TC memuat:
    `Covers`, `Priority` (dari matriks risiko), `Description`, `Tags`, `Platforms`, `Layers`, `Role`, `Blocked by`,
    `Depends on` (bila alur lintas role), `Test data`, strategi eksekusi (`Exec class`, `Integrasi`, `Mode`, `Setup group`,
    `Resources`, `Window` — §Aturan inti), `Precondition`, `Steps` (mutasi diberi `[MUTATION:<jenis>]`), `Expected` per layer
-   dengan label sumber. Baris `Eksekusi` **tidak** diisi; skrip yang menulisnya.
+   dengan label sumber, `Konfirmasi` bila ada pertanyaan terbuka. Expected berisi nilai konkret per klausa AC — tanpa "sesuai
+   dokumen/jawaban". Baris `Eksekusi` **tidak** diisi; skrip yang menulisnya.
 6. **Kebutuhan data & kelayakan eksekusi.** `python3 scripts/qa_readiness.py tc <02-testcases.md>` → `01-data-requirements.md`.
-   Skrip ini juga menjalankan `tc_template.py check`, `qa_exec_plan.py check`, dan `qa_tc_selfcheck.py` (kontrak eksekutor:
+   Skrip ini juga menjalankan `tc_template.py check`, `qa_exec_plan.py check`, `qa_tc_quality.py` (AC & inventaris tanpa TC = error;
+   expected sementara, istilah, rujukan kosong, klausa AC, `Layers`, ukuran TC, tag pihak lain = peringatan), dan `qa_tc_selfcheck.py` (kontrak eksekutor:
    role dikenal, label `[MUTATION]` tidak lebih ringan dari klasifikasi engine, update/delete menyebut data/TAG, penerima external
    dari `.secrets`, format `Blocked by`). Perbaiki error; peringatan yang relevan diperbaiki di TC sebelum diserahkan.
    Item "Kurang" ditunjukkan ke user; yang sengaja di-skip → ulang dengan `--mark-blocked`.
@@ -63,7 +71,10 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
    → harus `VERIFY OK`. Uji parser eksekutor terkait:
    `python3 agents/skills/browser-qa-execution/scripts/parse_testcase.py <file>` dan/atau
    `python3 agents/skills/mobile-qa-execution/scripts/parse_mobile_testcase.py <file> --platform android`.
-9. **Ringkasan ke user** (angka dari keluaran skrip, bukan hitungan sendiri): jumlah TC per wave & prioritas, Est total dan jumlah
+9. **Checkpoint review flow.** `python3 scripts/qa_flow_review.py <folder fitur> --stage M2`; bersama user isi "Berjalan baik" dan
+   "Kurang pas" di `04-flow-review.md` (`standards/artifacts.md` §3). TC yang ditambahkan setelah suite diserahkan diberi tag
+   `tambahan-YYYYMMDD`.
+10. **Ringkasan ke user** (angka dari keluaran skrip, bukan hitungan sendiri): jumlah TC per wave & prioritas, Est total dan jumlah
    hari, TC belum siap (Blocked by / data Kurang), peringatan `check`, dan path ketiga artefak. ID TC yang disebut harus
    dicari dulu di file.
 
@@ -77,7 +88,13 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
   narasi fungsional `[Service/Contract] …`. Expected tanpa label sumber tidak boleh.
 - **Tidak mengarang** menu, tombol, endpoint, tabel, atau data asli. Data orang/nomor/akun lewat `{{secret:KEY}}`;
   data non-sensitif lewat `{{data.x}}` (overlay fitur `test-data/sets.yaml`); data buatan run `{{TAG}}`; tanggal relatif `{{date:+35d|id-long}}`.
-- **Status desain**: `Ready` hanya bila tidak menunggu Q-xx dan data tersedia; selain itu `Draft` + `Blocked by`.
+- **Status desain** (`standards/testcase.md` §6): pertanyaan yang hanya memengaruhi expected atau cara menjalankan → `Ready` +
+  `Konfirmasi: Q-xx` + expected sementara berlabel. `Draft` + `Blocked by` hanya bila skenario tidak bisa dijalankan (fitur belum
+  rilis, akses/akun belum ada); langkah & expected tetap lengkap. Data default + keterangan TC pemakai lebih baik daripada kosong.
+- **Bisa dipahami tanpa PRD/TRD** (§7): bagian Istilah, bahasa sederhana dengan nama teknis dalam kurung, satu nama untuk satu hal,
+  variabel selalu disertai deskripsi, tanpa "jalankan sesuai contoh X".
+- **Gabung skenario** hanya bila role, platform, setup, layar, prioritas, dan kelas sama serta tanpa mutasi yang mengubah state di
+  tengah (§8).
 - **Strategi eksekusi per TC** (definisi lengkap `execution-plan.md`):
   - `Exec class`: `smoke` (dipilih di langkah 4), `core` (menutup AC/risiko Critical/High, terbukti di sistem sendiri),
     `happy`, `negative`, `edge`, `integration`, `extended` (P3–P4, kosmetik, kompatibilitas), `exploratory` (charter).
@@ -100,8 +117,10 @@ Nilai rahasia tidak pernah dibaca atau ditulis: pakai alias `{{role:x}}`, `{{sec
 ```text
 Suite <fitur>: <n> TC (P1 a · P2 b · P3 c · P4 d) | Ready <r> · Draft <d>
 Rencana: W0 <x> · W1 <x> · W2 <x> · W3 <x> · W4 <x> · W5 <x> | Est <jam> (<hari> hari)
+Inventaris sumber: <n> butir, skenario/contoh resmi ber-TC <x>/<y>
+Konfirmasi saat run: <Q-xx (n TC)>
 Belum siap: <daftar singkat Blocked by / data Kurang>
-Peringatan check: <daftar>
+Peringatan check & mutu: <daftar>
 File: 02-testcases.md · 02-testcases.xlsx (VERIFY OK) · 03-execution-plan.md/.xlsx · 01-data-requirements.md
 ```
 

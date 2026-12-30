@@ -9,12 +9,27 @@ Strategi eksekusi diputuskan saat desain test case (Tool A) dan dipakai apa adan
 | --- | --- | --- |
 | `Exec class` | `smoke` · `core` · `happy` · `negative` · `edge` · `integration` · `extended` · `exploratory` | AI (aturan §2); boleh `core (alasan: …)` untuk pengecualian |
 | `Integrasi` | `meta`, `whatsapp`, `payment-gateway`, `email`, `sms`, `webhook`, `data-existing`, `scheduled`, … atau `—` | AI |
-| `Mode` | `auto` · `semi` (ada langkah manual, mis. membaca OTP) · `manual` (dikerjakan QA lewat lembar manual, tidak masuk plan runner — termasuk langkah yang mengubah/mengirim ulang request) | AI |
+| `Mode` | `auto` · `semi` (ada langkah manual, mis. membaca OTP) · `manual` (dikerjakan QA lewat lembar manual, tidak masuk plan runner — termasuk langkah yang mengubah/mengirim ulang request). Ditentukan **per TC** dari kriteria §1a dan default di `00-scope.md › Konteks eksekusi` | AI |
 | `Setup group` | `SG-xx <ringkas>`: TC dengan precondition/data/halaman yang sama | AI |
 | `Resources` | `<jenis>:<n>@<akun atau role>` dipisah `;`, mis. `otp:1@owner_vip; wd:1@owner_vip`. Hitung **setiap** submit yang memakai kuota, termasuk persiapan state; langkahnya diberi penanda `[USES:<jenis>]` (dicek `qa_tc_selfcheck.py`) | AI, mengacu `projects/<slug>/resources.yaml` |
 | `Chain` | rantai state opsional `<nama> · <n>`: TC ke-n membutuhkan state yang dibentuk TC ke-(n−1) (mis. saldo/akumulasi tertentu). Dijadwalkan berurutan tanpa disela, satu wave & satu hari; di runner anggota berikutnya BLOCKED bila anggota sebelumnya tidak PASSED (D-049). Bukan pengganti `Depends on` (lintas role/run) | AI |
 | `Window` | jendela waktu opsional, mis. `00:00–00:15 WIB` | AI |
 | `Eksekusi` | `W1 · #012 · 6 mnt · hari 2` (wave · urutan · estimasi · hari jadwal) | **skrip**, jangan diisi manual |
+
+## 1a. Mode per TC & proyek campuran auto/manual (D-058)
+
+Satu fitur boleh berisi TC `auto`, `semi`, dan `manual` sekaligus. Default fitur dan kriterianya ditetapkan sekali di
+`00-scope.md › Konteks eksekusi` (ditanyakan di awal M2 bila belum terisi); setiap TC lalu dinilai:
+
+| Kondisi TC | Mode |
+| --- | --- |
+| Semua langkah UI ter-grounding (selector/knowledge ada), tanpa pihak lain, tanpa jendela waktu nyata/perangkat fisik, data tersedia | `auto` (kecuali default fitur `manual`) |
+| Ada satu–dua langkah di luar sistem (baca OTP, nyalakan/matikan perangkat) dengan asersi otomatis sesudahnya | `semi` |
+| Butuh pihak lain (DEV/tim bisnis memicu event, menjalankan script), manipulasi request, jendela waktu nyata (cut-off), penilaian visual mendalam, atau API tanpa eksekutor | `manual` (+ tag `butuh-<pihak>` bila ada pihak lain) |
+
+Pelaksanaan campuran tidak butuh alur lain: `qa_exec_plan.py build` menjadwalkan semuanya dalam satu urutan; TC `auto`/`semi` masuk
+plan runner, TC `manual` dikerjakan di lembar "Urutan Eksekusi" lalu diimpor (`qa_manual_results.py import`). Ringkasan fitur, review,
+dan verdict menggabungkan keduanya karena format run-nya sama.
 
 ## 2. Kelas eksekusi (aturan default)
 

@@ -27,6 +27,9 @@ Setiap AC minimal punya satu TC tingkat 1 atau 2. Risiko Critical/High minimal p
 2. Validasi beberapa field kosong pada form yang sama digabung dalam satu TC terstruktur bila langkahnya sama.
 3. Skenario sama untuk beberapa role = satu TC dengan beberapa `{{role:x}}`, bukan TC kembar.
 4. Kombinasi kondisi diturunkan dari tabel keputusan analisa; tidak menambah kombinasi yang hasil teramatinya identik.
+5. Cek kecil di layar/state yang sama boleh digabung satu TC sesuai syarat `standards/testcase.md` §8 (role, platform, setup,
+   prioritas & kelas sama; tanpa mutasi pengubah state di tengah; maks. ±10 baris expected).
+6. Anti-redundansi tidak pernah menghapus skenario resmi dari inventaris sumber: setiap butir `contoh`/`skenario-uji` punya TC sendiri.
 
 ## 4. Format ID (immutable)
 

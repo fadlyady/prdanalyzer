@@ -13,6 +13,7 @@ Template Excel test case dari user (2026-12-16), 15 kolom. Baris 2–5 berisi co
 | tags | JSON array | Tags + kelas eksekusi + wave |
 | steps, automation_spec | dikosongkan | K4, K7 |
 | is_automated | TRUE/FALSE | TRUE hanya bila otomasi terverifikasi |
+| (kanan, di luar template) Prioritas Eksekusi · Urutan Eksekusi · Hari Eksekusi | wave rencana (`W0 - Smoke` … `W5 - Eksploratif`), nomor urut, hari jadwal | baris `Eksekusi` dari `qa_exec_plan.py build` (D-052); header ber-autofilter |
 | (kanan) Status Hasil Uji | hasil uji terbaru | `qa_tc_status.py` (D-038) |
 
 Mengganti template: taruh file baru di folder template baru (mis. `qatest-v2/`) → `python3 scripts/tc_template.py inspect <file>` →

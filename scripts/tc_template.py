@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(HERE, 'lib'))
 import qa_paths  # noqa: E402
 from tc_parser import parse  # noqa: E402
 from exec_class import exec_class, wave_of  # noqa: E402
+from exec_plan import WAVE_NAME  # noqa: E402
 
 TPL_DIR = os.environ.get('QA_TEMPLATE_DIR') or os.path.join(ROOT, 'agents', 'shared', 'templates', 'testcase')  # override hanya untuk selftest
 FIELDS = os.path.join(HERE, 'lib', 'tc_fields.yaml')
@@ -88,9 +89,26 @@ def tc_value(tc, src, ctx):
     if src == 'tc.tags':
         raw = tc.get('tags', '')
         return [x.strip() for x in re.split(r'[,;]', raw) if x.strip()] if isinstance(raw, str) else list(raw or [])
+    if src.startswith('plan.'):
+        return plan_value(tc, src[5:], ctx)
     if src.startswith('tc.'):
         return tc.get(src[3:].replace('.', '_'))
     return None
+
+
+PLAN_RX = re.compile(r'^\s*(W\d)\s*·\s*#\s*0*(\d+)\s*·\s*([^·]*?)\s*·\s*hari\s*(\d+)', re.I)
+
+
+def plan_value(tc, key, ctx):
+    """Nilai dari baris `Eksekusi` yang ditulis qa_exec_plan.py build (D-052): wave, order, day, est.
+    Belum di-build -> wave dari aturan kelas (tanpa urutan/hari)."""
+    m = PLAN_RX.match(str(tc.get('eksekusi') or ''))
+    w = m.group(1).upper() if m else wave_of(tc, ctx.get('high_risk_acs', ()))
+    if key == 'wave':
+        return f'{w} - {WAVE_NAME.get(w, "")}'.rstrip(' -') if w else ''
+    if not m:
+        return ''
+    return {'order': int(m.group(2)), 'est': m.group(3), 'day': int(m.group(4))}.get(key, '')
 
 
 def render(col, tc, ctx):
@@ -127,6 +145,11 @@ def render(col, tc, ctx):
 
 def rows_for(tcs, m, ctx):
     return [[render(c, t, ctx) for c in m['columns']] for t in tcs]
+
+
+def extra_rows_for(tcs, m, ctx):
+    """Kolom tambahan di kanan template (bukan bagian template upload; D-052), mis. prioritas rencana eksekusi."""
+    return [[render(c, t, ctx) for c in (m.get('extra_columns') or [])] for t in tcs]
 
 
 def domain_errors(m, rows):
@@ -216,10 +239,13 @@ def cmd_describe(a):
                        'instruction': c.get('instruction') if src == 'ai' else None, 'field': c.get('field')})
     out = {'template': name, 'domains': m.get('domains', {}), 'columns': fields,
            'tc_fields_needed': sorted({f['source'][3:] for f in fields if f['source'].startswith('tc.')} | {f['field'] for f in fields if f['source'] == 'ai'}),
-           'result_column': (m.get('result_column') or {}).get('header')}
+           'result_column': (m.get('result_column') or {}).get('header'),
+           'extra_columns': [{'header': c['header'], 'source': c.get('from')} for c in (m.get('extra_columns') or [])]}
     if '--json' in a:
         print(json.dumps(out, ensure_ascii=False, indent=2)); return 0
     print(f'Template aktif: {name}  (status hasil uji: kolom "{out["result_column"] or "-"}")')
+    for x in out['extra_columns']:
+        print(f'  + kolom tambahan (kanan, di luar template): {x["header"]} <- {x["source"]}')
     for f in fields:
         extra = f" map={f['map']}" if f['map'] else ''
         extra += f" — ISI field `{f['field']}`: {f['instruction']}" if f['source'] == 'ai' else ''
@@ -266,13 +292,17 @@ def cmd_export(a):
         ws.delete_rows(first, ws.max_row - hr)
     rc = (m.get('result_column') or {}).get('header')
     ncol = len(m['columns'])
-    if rc:
-        h = ws.cell(row=hr, column=ncol + 1, value=rc); src = ws.cell(row=hr, column=ncol)
+    extra = m.get('extra_columns') or []; xrows = extra_rows_for(tcs, m, _ctx(md, a))
+    for j, h_txt in enumerate([c['header'] for c in extra] + ([rc] if rc else []), ncol + 1):
+        h = ws.cell(row=hr, column=j, value=h_txt); src = ws.cell(row=hr, column=ncol)
         for k in ('font', 'alignment', 'border', 'fill'):
             setattr(h, k, copy.copy(getattr(src, k)))
-        ws.column_dimensions[h.column_letter].width = 26
-    for i, (t, r) in enumerate(zip(tcs, rows), first):
-        vals = r + ([results.get(t['id'], 'Belum dijalankan')] if rc else [])
+        ws.column_dimensions[h.column_letter].width = 26 if h_txt == rc else 22
+    if extra or rc:
+        last = ws.cell(row=hr, column=ncol + len(extra) + (1 if rc else 0)).column_letter
+        ws.auto_filter.ref = f'A{hr}:{last}{hr + max(len(tcs), 1)}'   # filter langsung dari header (D-052)
+    for i, (t, r, xr) in enumerate(zip(tcs, rows, xrows), first):
+        vals = r + xr + ([results.get(t['id'], 'Belum dijalankan')] if rc else [])
         for j, v in enumerate(vals, 1):
             c = ws.cell(row=i, column=j, value=v)
             for k, sv in style.get(j if j <= ncol else ncol, {}).items():
@@ -310,6 +340,19 @@ def verify(md, xlsx, a=()):
             norm = lambda v: '' if v is None else v
             if norm(want) != norm(have):
                 errs.append(f'{t["id"]}: kolom {h} berbeda')
+    extra = m.get('extra_columns') or []
+    if extra:
+        xh = [c.value for c in ws[hr]][len(heads):len(heads) + len(extra)]
+        if xh != [c['header'] for c in extra]:
+            errs.append(f'header kolom tambahan {xh} berbeda dari mapping {[c["header"] for c in extra]}')
+        full = {}
+        for r in ws.iter_rows(min_row=hr + 1, values_only=True):
+            if r and r[idc]:
+                full[str(r[idc])] = list(r[len(heads):len(heads) + len(extra)])
+        for t, want in zip(tcs, extra_rows_for(tcs, m, _ctx(md, list(a)))):
+            have = full.get(t['id'])
+            if have is not None and [('' if v is None else v) for v in have] != [('' if v is None else v) for v in want]:
+                errs.append(f'{t["id"]}: kolom tambahan berbeda')
     errs += [f'{k}: hanya ada di Excel (orphan)' for k in xl]
     errs += domain_errors(m, [list(v) for v in [r for r in rows]])
     return errs

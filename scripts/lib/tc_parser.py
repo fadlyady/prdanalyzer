@@ -19,6 +19,8 @@ KEYMAP = [
     (r'^resources?$|^sumber\s*daya', 'resources'), (r'^window$|^jendela', 'window'), (r'^eksekusi$', 'eksekusi'),
     (r'^chain$|^rantai(\s*state)?$', 'chain'),
     (r'^automation$|^otomasi$', 'automation'),
+    # pertanyaan terbuka yang TIDAK menahan TC: expected sementara dikonfirmasi saat run (D-054, learning L2)
+    (r'^konfirmasi$|^menunggu\s*konfirmasi$', 'konfirmasi'), (r'^catatan$|^notes?$', 'catatan'),
 ]
 
 CHAIN_RX = re.compile(r'^\s*([\w.-]+)\s*(?:·|#|-|\s)\s*(\d+)\s*$')
