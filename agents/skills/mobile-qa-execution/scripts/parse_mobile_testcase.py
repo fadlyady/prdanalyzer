@@ -11,7 +11,7 @@ Format yang didukung (output generate-testcase):
   - **Deeplink**: https://...            (opsional, hanya route yang dikonfirmasi dev)
   - **Data Setup (API/DB)**: ...         (opsional, informasi saja — tidak dieksekusi)
   - **Precondition**: 1. ... 2. ...
-  - **Test Steps**: 1. ... 2. ... (tambahkan [MUTATION] pada langkah create/edit/delete/kirim)
+  - **Test Steps**: 1. ... 2. ... (tambahkan [MUTATION:<create|update|delete|state_change|external|financial|session_end>] pada langkah mutasi; [MUTATION] polos tetap dikenali)
   - **Expected Results (apa pun)**: 1. [UI] ... 2. [Network] ... 3. [DB/Persistence] ...
 
 Usage: python3 parse_mobile_testcase.py <file.md> [--platform android|ios]
@@ -22,6 +22,7 @@ import sys, re, json
 ID_RE = re.compile(r'^#{2,4}\s*(?:Test Case\s*:?\s*)?([A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*[-_]\d+[A-Za-z0-9_-]*)\s*[:\-–]\s*(.+)$')  # ID boleh pakai '-' atau '_' (selaras scripts/lib/tc_parser.py)
 FIELD_RE = re.compile(r'^\s*[-*]\s*\*\*([^*]+?)\*\*\s*:?\s*(.*)$')
 ITEM_RE = re.compile(r'^\s*(?:\d+[.)]|[-*])\s+(.*)$')
+MUT_MARK = re.compile(r'\[MUTATION(?::[a-z_]+)?\]', re.I)  # selaras qa_plan.py & agents/shared/standards/testcase.md
 MUT_KW = re.compile(r'\b(hapus|delete|buat|create|tambah|add|edit|ubah|update|simpan|save|kirim|send|submit|bayar|checkout|aktifkan|nonaktifkan|assign|alihkan|handover|takeover|tutup percakapan|broadcast)\b', re.I)
 LAYER_RE = re.compile(r'^\[([^\]]+)\]\s*(.*)$')
 
@@ -133,7 +134,7 @@ def parse(md_path, platform=None):
         tc['platform_unspecified'] = why == 'default'
         tc['role'] = re.sub(r'^\{\{\s*role\s*:\s*([^}]+?)\s*\}\}$', r'\1', (tc['role'] or '').strip())  # kontrak TC: {{role:<alias>}}
         if not tc['role']: tc['role'] = derive_role(tc['precondition'] + tc['steps'])
-        tc['mutation_steps'] = [n for n, s in enumerate(tc['steps'], 1) if '[MUTATION]' in s.upper()]
+        tc['mutation_steps'] = [n for n, s in enumerate(tc['steps'], 1) if MUT_MARK.search(s)]
         tc['suspected_mutation_steps'] = [n for n, s in enumerate(tc['steps'], 1) if n not in tc['mutation_steps'] and MUT_KW.search(s)]
         tc['needs_manual_data'] = bool(tc['precondition'])
         errs = []

@@ -209,7 +209,10 @@ def compute_metrics(md, md_path=None, tc_path=None, results_path=None):
         k['acs'] = sorted(set(k['acs']) | {a for a, rs in ac_risk.items() if k['id'] in rs})
 
     if not tc_path and md_path:
-        cand = os.path.join(os.path.dirname(os.path.abspath(md_path)), '02-testcases.md')
+        import glob as _g
+        _d = os.path.dirname(os.path.abspath(md_path))
+        _c = sorted(_g.glob(os.path.join(_d, '*02-testcases.md')))  # nama berprefiks (D-028) atau nama lama
+        cand = _c[0] if _c else os.path.join(_d, '02-testcases.md')
         tc_path = cand if os.path.isfile(cand) and os.path.abspath(cand) != os.path.abspath(md_path) else None
     tcs = None
     if tc_path and os.path.isfile(tc_path):
@@ -342,6 +345,27 @@ def scorecard_rows(m):
     if m.get('execution'):
         rows.append(['Verdict Eksekusi (dari hasil run)', f"[{m['execution']['verdict']}]", 'GO', m['execution']['verdict']])
     return rows
+
+
+DRAFT_RX = re.compile(r'\[DRAFT\b|\bVerdict[^\n]{0,40}\(DRAFT\)|review_status["\']?\s*[:=]\s*["\']?DRAFT')  # huruf besar: "[Draft]" status Meta bukan penanda
+
+
+def draft_guard(md_text, allow=False, results_path=None):
+    """D-005/CS-34: laporan hasil eksekusi berlabel DRAFT (belum direview qa_review) tidak dikonversi sebagai final.
+    Kembalikan True bila dokumen DRAFT (dan diizinkan --allow-draft); keluar (exit 3) bila DRAFT tanpa izin."""
+    draft = bool(DRAFT_RX.search(md_text or ''))
+    if results_path and os.path.isfile(results_path):
+        try:
+            d = json.load(open(results_path, encoding='utf-8'))
+            draft = draft or str(d.get('review_status', '')).upper() == 'DRAFT'
+        except (OSError, ValueError):
+            pass
+    if draft and not allow:
+        sys.stderr.write('DITOLAK: dokumen berlabel DRAFT (hasil eksekusi belum direview). Jalankan review dulu: '
+                         'python3 scripts/qa_review.py <folder-run> --init, isi review.json, lalu jalankan tanpa --init. '
+                         'Untuk bahan diskusi internal saja, pakai --allow-draft (output diberi tanda DRAFT).\n')
+        sys.exit(3)
+    return draft
 
 
 def parse_markdown_metrics(md_content, md_path=None, tc_path=None, results_path=None):

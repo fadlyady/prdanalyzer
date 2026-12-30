@@ -3,7 +3,7 @@
  * Modul verdict tunggal (JS) — implementasi agents/shared/standards/status-verdict-evidence.md §1 & §3.
  * Kembaran Python: scripts/lib/verdict.py. Keduanya diuji dengan vektor yang sama: scripts/lib/verdict_cases.json.
  *
- * computeVerdict({ results, risks?, reviewed? })
+ * computeVerdict({ results, risks?, reviewed?, restricted? })  restricted = run "Dibatasi" -> INSUFFICIENT DATA (D-047)
  *   results: [{ id, status, priority?: 'P1'..'P4', failure_category?: product|script|environment|data }]
  *   risks:   [{ id, level: Critical|High|Medium|Low, tc_ids: [...] }]  (opsional; dari analisa)
  * -> { verdict: 'NO-GO'|'CONDITIONAL GO'|'GO'|'INSUFFICIENT DATA', draft, reasons[], conditions[], counts }
@@ -30,7 +30,7 @@ function normPriority(p) {
   return m ? `P${m[1]}` : null;
 }
 
-function computeVerdict({ results = [], risks = [], reviewed = false } = {}) {
+function computeVerdict({ results = [], risks = [], reviewed = false, restricted = false } = {}) {
   const reasons = [], conditions = [];
   const counts = { total: results.length, passed: 0, passed_low: 0, partial: 0, failed_product: 0, failed_other: 0, blocked: 0, skip: 0, not_in_scope: 0, unknown: 0 };
   const passedIds = new Set();
@@ -74,12 +74,15 @@ function computeVerdict({ results = [], risks = [], reviewed = false } = {}) {
   }
 
   let verdict;
-  if (!executed) {
+  if (restricted) {
+    verdict = 'INSUFFICIENT DATA';
+    reasons.unshift('Run hanya-baca (persetujuan "Dibatasi"): bukti alur, bukan dasar keputusan rilis.');
+  } else if (!executed) {
     verdict = 'INSUFFICIENT DATA';
     reasons.push('Tidak ada TC yang benar-benar dieksekusi (semua BLOCKED/SKIP/NOT IN SCOPE atau kosong).');
   } else if (reasons.length) verdict = 'NO-GO';
   else if (conditions.length) verdict = 'CONDITIONAL GO';
-  else { verdict = 'GO'; conditions.push('Pastikan exit criteria 03-plan.md terpenuhi sebelum GO final.'); }
+  else { verdict = 'GO'; conditions.push('Pastikan exit criteria di 03-execution-plan terpenuhi sebelum GO final.'); }
 
   return { verdict, draft: !reviewed, reasons, conditions, counts };
 }

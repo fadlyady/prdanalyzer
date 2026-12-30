@@ -1,4 +1,4 @@
-"""Selftest pulang-pergi test case: MD -> XLSX (tc_export_xlsx) -> MD (convert_to_md_testcase) tanpa kehilangan data."""
+"""Selftest pulang-pergi test case: MD -> XLSX (template, tc_export_xlsx) -> MD (convert_to_md_testcase): kolom template tidak kehilangan data."""
 import os
 import subprocess
 import sys
@@ -46,7 +46,9 @@ def main():
                        check=True, stdout=subprocess.DEVNULL)
         a, b = parse(open(src).read()), parse(open(back).read())
         ok.append(('jumlah & ID TC sama', [x['id'] for x in a] == [x['id'] for x in b]))
-        for k in ('title', 'steps', 'expected', 'precondition', 'covers', 'platforms', 'layers', 'role', 'test_data'):
+        # Excel mengikuti template (D-030): hanya field yang punya kolom di template yang pulang-pergi.
+        # Field kanonik lain (platforms, layers, role, covers, test_data) hanya ada di MD (sumber kebenaran).
+        for k in ('title', 'steps', 'expected', 'precondition'):
             ok.append((f'field {k} sama', all((x.get(k) or None) == (y.get(k) or None) for x, y in zip(a, b))))
         ok.append(('prioritas tidak berubah', [x.get('priority') for x in b] == ['P1', 'P3']))
         ok.append(('tidak ada teks generik ditambahkan', 'Pengguna telah login' not in open(back).read()))

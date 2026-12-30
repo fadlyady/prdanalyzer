@@ -15,6 +15,8 @@ const H = {
   qa_execute_action: ({ target = {}, stepId }) => {
     if (target.label === 'VIOLATE') return out({ status: 'PLAN_VIOLATION', reason: `target berbeda (${stepId})` });
     if (target.label === 'CRASH') process.exit(1);
+    if (target.label === 'PARTIAL') return out({ status: 'PARTIAL TEST WITH REASON', reason: 'mode safe' });
+    if (target.label === 'MISSING') return out({ status: 'FAILED', error: 'Elemen tidak ditemukan di layar' });
     return out({ status: 'DONE', tier: 'id', confidence: 'HIGH', foreground: 'x.stag' });
   },
   qa_assert_element: ({ expected }) => out({ result: expected === 'FAILME' ? 'FAIL' : 'PASS', confidence: 'HIGH', actual: expected }),

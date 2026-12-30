@@ -2,7 +2,7 @@
 
 SSOT pembelajaran **lintas aplikasi** untuk semua skill. Tidak boleh memuat nama aplikasi, menu spesifik, host, akun,
 atau data uji; pelajaran yang khusus satu aplikasi dicatat di `projects/<slug>/learnings.md` (lokal). Format entri baru
-mengikuti `qa-review-learning` (Before vs After + guardrail + target skill).
+mengikuti `agents/skills/qa-review-learning/references/learning-entry.md` (Before/After + lokasi perbaikan + bukti tertangkap).
 
 ---
 
@@ -41,6 +41,7 @@ mengikuti `qa-review-learning` (Before vs After + guardrail + target skill).
 - **Target**: `prd-analyzer-business`, `generate-testcase`.
 
 ### [2026-10-19] Role batching & clean session (anti RBAC contamination)
+> **Usang (2026-12-16):** diganti keputusan D-008 di `agents/shared/DECISIONS.md` — 1 run = 1 role, sesi terisolasi per akun per run. Entri dipertahankan sebagai riwayat.
 - **Kategori**: Eksekusi multi-role.
 - **Before**: skenario role berbeda dijalankan berurutan pada sesi yang sama; tab menumpuk.
 - **After**: satu tab kerja; TC dikelompokkan per role, login sekali per batch, reset cookies/storage (web) atau data app
@@ -94,3 +95,30 @@ mengikuti `qa-review-learning` (Before vs After + guardrail + target skill).
 - **After**: tidak ada nilai default yang menyerupai hasil; status & verdict mengikuti
   `agents/shared/standards/status-verdict-evidence.md`; setiap laporan memuat pernyataan scope.
 - **Target**: semua skill eksekusi & konversi.
+
+### [2026-12-16] Strategi eksekusi: Resources TC lebih kecil dari langkah sebenarnya
+- **Sumber & severity**: Eksekusi (persiapan pilot F4) · HIGH 3
+- **Fase miss-path**: Phase 4 · **Kategori**: Boundary & Data
+- **Before**: TC dengan beberapa submit transaksi (termasuk langkah persiapan) hanya menulis satu pemakaian di `Resources`;
+  jadwal harian melebihi kuota akun dan run sebelumnya gagal di tengah karena limit.
+- **After**: `Resources` menghitung setiap submit yang memakai kuota, termasuk persiapan state; jadwal harian sesuai kuota.
+- **Perbaikan di**: data TC fitur; usulan cek otomatis `Resources` vs langkah di `scripts/qa_tc_selfcheck.py` (F5).
+- **Bukti tertangkap**: belum otomatis.
+
+### [2026-12-16] Pengetahuan login tidak boleh tinggal di catatan plan
+- **Sumber & severity**: Eksekusi (run pilot F4) · HIGH 3
+- **Fase miss-path**: Phase 5 · **Kategori**: Eksekusi
+- **Before**: selector form login khusus aplikasi hanya tertulis di `notes` plan lama (dipakai manual lewat MCP interaktif);
+  runner batch gagal login dan semua TC BLOCKED.
+- **After**: selector login disimpan per aplikasi di `project.yaml › surfaces.<web>.login`, disalin ke plan, diteruskan runner.
+- **Perbaikan di**: `scripts/qa_plan.py`, `mcp/browser-qa/runner/run_plan.mjs` (commit `a14298e`).
+- **Bukti tertangkap**: pesan LOGIN_FAILED kini menunjuk tempat mengisi selector; selftest runner web.
+
+### [2026-12-16] Run hanya-baca bukan hasil uji
+- **Sumber & severity**: Review pilot F4 · MEDIUM 2
+- **Fase miss-path**: Phase 8 · **Kategori**: Review & verdict
+- **Before**: run yang disetujui "Dibatasi" (semua mutasi diblokir) menghasilkan verdict CONDITIONAL GO dan bisa menimpa hasil nyata
+  di ringkasan fitur.
+- **After**: run "Dibatasi" selalu INSUFFICIENT DATA dan tidak ikut status gabungan.
+- **Perbaikan di**: `scripts/lib/verdict.py`, `scripts/lib/verdict.cjs`, `scripts/qa_feature_summary.py` (D-047).
+- **Bukti tertangkap**: `scripts/lib/verdict_selftest.mjs` (vektor "run Dibatasi").

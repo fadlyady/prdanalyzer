@@ -26,9 +26,13 @@ function parseEnvFile(file) {
 /** Peta lokasi folder (scripts/lib/qa-paths.json) — satu sumber untuk semua runner/MCP/skrip. */
 const PATHS = JSON.parse(fs.readFileSync(path.join(__dirname, 'qa-paths.json'), 'utf-8'));
 
+/** Lokasi DATA (projects/, .secrets/, .env, run tanpa fitur): QA_DATA_ROOT bila di-set (selftest), selain itu root repo. */
+function dataRoot(root) { return process.env.QA_DATA_ROOT ? path.resolve(process.env.QA_DATA_ROOT) : root; }
+const isDataKey = k => (PATHS.data_keys || []).includes(k);
+
 /** Folder project untuk alias: projects/<slug>/ yang project.yaml-nya berisi `alias: <ALIAS>`; fallback projects/<ALIAS>/. */
 function projectDirFor(root, alias) {
-  const base = path.join(root, PATHS.projects);
+  const base = path.join(dataRoot(root), PATHS.projects);
   if (fs.existsSync(base)) {
     for (const d of fs.readdirSync(base)) {
       if (d.startsWith('_') || d.startsWith('.')) continue;
@@ -44,7 +48,7 @@ function projectDirFor(root, alias) {
 }
 
 function activeProfile(root) {
-  const base = parseEnvFile(path.join(root, '.env'));
+  const base = parseEnvFile(path.join(dataRoot(root), '.env'));
   const alias = (process.env.QA_ACTIVE_PROFILE || base.QA_ACTIVE_PROFILE || '').trim();
   if (!alias) return { alias: null, base };
   if (!/^[A-Za-z0-9_-]+$/.test(alias)) throw new Error(`QA_ACTIVE_PROFILE tidak valid: ${alias}`);
@@ -52,7 +56,7 @@ function activeProfile(root) {
   return {
     alias, base, projectDir, slug: path.basename(projectDir),
     profileDir: projectDir, // nama lama (profil) = folder project
-    secretsFile: path.join(root, PATHS.secrets, `${alias}.env`),
+    secretsFile: path.join(dataRoot(root), PATHS.secrets, `${alias}.env`),
     workDir: path.join(projectDir, PATHS.features), // nama lama (projects/<slug>/features) = projects/<slug>/features
   };
 }
@@ -61,11 +65,11 @@ function activeProfile(root) {
 function qaPath(root, ...keys) {
   let v = PATHS; for (const k of keys) v = v && v[k];
   if (typeof v !== 'string') throw new Error(`qa-paths.json tidak punya kunci ${keys.join('.')}`);
-  return path.join(root, v);
+  return path.join(isDataKey(keys[0]) ? dataRoot(root) : root, v);
 }
 
 /** Folder run tanpa fitur terdaftar (fallback) per platform: web | android. */
-function unassignedRunsDir(root, platform) { return path.join(root, PATHS.unassigned_runs[platform === 'android' ? 'android' : 'web']); }
+function unassignedRunsDir(root, platform) { return path.join(dataRoot(root), PATHS.unassigned_runs[platform === 'android' ? 'android' : 'web']); }
 
 /** Folder pengetahuan project aktif (sub: kunci PATHS.project, mis. 'builds', 'mobile_knowledge'). */
 function projectPath(root, key, platform) {
@@ -88,6 +92,29 @@ function findSupportFile(root, featureDir, name) {
   if (!b) return null;
   for (const d of supportDirs(root, featureDir)) { const f = path.join(d, b); if (fs.existsSync(f)) return f; }
   return null;
+}
+
+/** Prefiks artefak: project.yaml › file_prefix, kosong = slug folder project (D-028). */
+function filePrefix(featureDir) {
+  const pd = path.dirname(path.dirname(path.resolve(featureDir)));
+  for (const f of PATHS.project_files) {
+    const pf = path.join(pd, f);
+    if (!fs.existsSync(pf)) continue;
+    const m = /^file_prefix:\s*["']?([A-Za-z0-9_.-]*)/m.exec(fs.readFileSync(pf, 'utf-8'));
+    if (m && m[1]) return m[1];
+  }
+  return path.basename(pd);
+}
+/** Nama file berprefiks untuk folder fitur: <prefix>_<fitur>_<name>. */
+function prefixedName(featureDir, name) {
+  const fd = path.resolve(featureDir);
+  return PATHS.artifact_pattern.replace('{prefix}', filePrefix(fd)).replace('{feature}', path.basename(fd)).replace('{name}', name);
+}
+/** Path artefak fitur (kunci PATHS.artifacts): yang ada dipakai (baru, lalu lama); belum ada -> nama baru. */
+function artifactPath(featureDir, key) {
+  const fd = path.resolve(featureDir); const base = PATHS.artifacts[key];
+  const nu = path.join(fd, prefixedName(fd, base)); const old = path.join(fd, base);
+  return (fs.existsSync(nu) || !fs.existsSync(old)) ? nu : old;
 }
 
 /** Folder fitur aktif (QA_WORK_FEATURE) bila terdaftar, selain itu null. */
@@ -118,7 +145,7 @@ function featureSlug(name) {
 /** Bila file berada di projects/<slug>/features/<fitur>/..., kembalikan <fitur>; selain itu null. */
 function featureFromPath(root, file) {
   if (!file) return null;
-  const rel = path.relative(path.join(root, PATHS.projects), path.resolve(root, file)).split(path.sep);
+  const rel = path.relative(path.join(dataRoot(root), PATHS.projects), path.resolve(root, file)).split(path.sep);
   return rel.length >= 4 && !rel[0].startsWith('..') && !rel[0].startsWith('_') && rel[1] === PATHS.features && !rel[2].startsWith('_') ? rel[2] : null; // folder _xxx (mis. _audit) bukan fitur
 }
 
@@ -149,7 +176,9 @@ function registerRun(root, loc, entry) {
   let idx = { alias: loc.alias, feature: loc.feature, runs: [] };
   if (fs.existsSync(f)) { try { idx = JSON.parse(fs.readFileSync(f, 'utf-8')); } catch (e) { /* index rusak -> buat ulang */ } }
   idx.runs = idx.runs || [];
-  const rec = { ...entry, path: entry.path ? path.relative(root, path.resolve(root, entry.path)) : undefined, registered_at: new Date().toISOString() };
+  const rec = { ...entry, registered_at: new Date().toISOString() };
+  if (entry.path) rec.path = path.relative(dataRoot(root), path.resolve(root, entry.path));
+  else delete rec.path; // pembaruan entri (mis. qa_review) tidak boleh menghapus path yang sudah ada
   const i = idx.runs.findIndex(r => r.run_id === rec.run_id);
   if (i >= 0) idx.runs[i] = { ...idx.runs[i], ...rec }; else idx.runs.push(rec);
   fs.writeFileSync(f, JSON.stringify(idx, null, 2));
@@ -180,7 +209,7 @@ function featureResults(root, loc) {
   const out = {};
   for (const r of idx.runs || []) {
     if (!r.path) continue;
-    const rd = path.join(root, r.path, 'report_data.json');
+    const rd = path.join(dataRoot(root), r.path, 'report_data.json');
     if (!fs.existsSync(rd)) continue;
     let d; try { d = JSON.parse(fs.readFileSync(rd, 'utf-8')); } catch (e) { continue; }
     const when = r.finished_at || r.registered_at || '';
@@ -213,4 +242,4 @@ function latestPassed(root, loc, tcId) {
   return list.find(x => /^PASSED/.test(String(x.status || ''))) || null;
 }
 
-module.exports = { PATHS, projectDirFor, qaPath, unassignedRunsDir, projectPath, supportDirs, findSupportFile, activeFeatureDir, parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };
+module.exports = { PATHS, dataRoot, filePrefix, prefixedName, artifactPath, projectDirFor, qaPath, unassignedRunsDir, projectPath, supportDirs, findSupportFile, activeFeatureDir, parseEnvFile, activeProfile, readQaEnv, featureSlug, featureFromPath, resolveRunLocation, registerRun, rolesOf, featureResults, latestPassed, notReadyReason };

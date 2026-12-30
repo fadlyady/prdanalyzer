@@ -21,12 +21,12 @@ COLS = {  # kunci kanonik -> nama header yang diterima (huruf kecil, spasi dinor
     'id': ['unique_id', 'id', 'tc id', 'test case id', 'testcase id', 'no tc'],
     'title': ['title', 'judul', 'test case', 'scenario', 'skenario', 'test case title'],
     'description': ['decription', 'description', 'deskripsi'],
-    'precondition': ['precondition', 'pre-condition', 'prasyarat', 'pre kondisi'],
+    'precondition': ['preconditions', 'precondition', 'pre-condition', 'prasyarat', 'pre kondisi'],
     'priority': ['priority', 'prioritas', 'test priority'],
     'type': ['type', 'tipe', 'test type'],
     'status': ['status'],
     'tags': ['tags', 'tag'],
-    'steps': ['step_desc', 'test steps', 'steps', 'langkah', 'langkah-langkah'],
+    'steps': ['steps_desc', 'step_desc', 'test steps', 'steps', 'langkah', 'langkah-langkah'],
     'expected': ['expected_desc', 'expected result', 'expected results', 'expected', 'ekspektasi', 'expected result (ui)', 'hasil yang diharapkan'],
     'automated': ['is_automated', 'automated'],
     'user_story': ['user_story', 'user story'],
@@ -39,7 +39,7 @@ COLS = {  # kunci kanonik -> nama header yang diterima (huruf kecil, spasi dinor
     'target_url': ['target_url', 'target url', 'url', 'path'],
     'deeplink': ['deeplink', 'deep link'],
 }
-IGNORE = {'project_id', 'suite_id', 'steps_count', 'no', 'no.'}
+IGNORE = {'project_id', 'suite_id', 'steps_count', 'no', 'no.', 'automation_spec', 'status hasil uji'}
 WORD_TO_P = {'critical': 'P1', 'high': 'P2', 'normal': 'P3', 'medium': 'P3', 'low': 'P4'}
 
 
@@ -151,7 +151,13 @@ def convert_to_markdown(source_file, output_md_path=None, sheet=None):
     if not rows:
         raise ValueError('Tidak ada baris test case di Excel.')
     if not output_md_path:
-        output_md_path = os.path.join(os.path.dirname(os.path.abspath(source_file)), '02-testcases.md')
+        _d = os.path.dirname(os.path.abspath(source_file))
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'scripts', 'lib'))
+            import qa_paths  # noqa: E402
+            output_md_path = qa_paths.artifact(_d, 'testcases_md') if qa_paths.feature_from_path(source_file) else os.path.join(_d, '02-testcases.md')
+        except Exception:
+            output_md_path = os.path.join(_d, '02-testcases.md')
         if os.path.exists(output_md_path):
             output_md_path = os.path.splitext(os.path.abspath(source_file))[0] + '.md'
     md, incomplete = to_markdown(rows, os.path.basename(source_file))

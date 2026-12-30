@@ -20,7 +20,7 @@ Ubah struktur folder di file itu, bukan di skrip.
 agents/                           (di-commit; `.agents` = symlink kompatibilitas)
   shared/FOUNDATION.md            Pondasi (prinsip, modul, project, peran)
   shared/standards/               analysis.md · testcase.md · status-verdict-evidence.md · api-module-design.md
-  skills/                         prd-analyzer-business · generate-testcase · convert-document · convert-with-calculation
+  skills/                         prd-analyzer-business · generate-testcase · convert-with-calculation
                                   browser-qa-execution · mobile-qa-execution · database-qa-validation · qa-review-learning
   plugins/  mcp_config.json       registrasi MCP per klien agent
   _archive/                       skill lama yang tidak dipakai
@@ -34,14 +34,16 @@ projects/                         satu folder per produk — lihat projects/READ
 .secrets/<ALIAS>.env              LOKAL: URL, package, akun USER_<ROLE>_<n>, DSN DB_<FUNGSI>_*
 scripts/                          CLI inti: qa_feature (M0) · qa_readiness · qa_plan · qa_selectors · tc_export_xlsx · qa_guard_scan · ...
 scripts/lib/                      qa-paths.json · qa-env.cjs · qa_paths.py · verdict · tc_parser
-docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
+docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md (alur) · SETUP_MOBILE.md (setup Android)
 ```
 
 ## Mulai
 
 1. Instal dependensi: `pip3 install -r requirements.txt` dan `npm install` (root; `mcp/mobile-qa/` & `mcp/mobile-probe/` bila memakai mobile).
-2. Aktifkan penjaga commit: `git config core.hooksPath .githooks` (otomatis saat `npm install` lewat skrip `prepare`). Cek manual kapan saja: `npm run qa:guard`.
-3. Buat project (satu per produk):
+2. Siapkan klien agent (aturan inti, MCP, skill, pengaman) dari satu sumber: `python3 scripts/qa_client_setup.py --client claude`
+   (atau `antigravity` / `cursor`; cek sinkron: `--check`). Aturan inti: `agents/shared/CORE_RULES.md`.
+3. Aktifkan penjaga commit: `git config core.hooksPath .githooks` (otomatis saat `npm install` lewat skrip `prepare`). Cek manual kapan saja: `npm run qa:guard`.
+4. Buat project (satu per produk):
    ```bash
    cp -R projects/_template projects/<slug>            # isi project.yaml: alias APP_A, slug, display_name, detect_keywords
    mkdir -p .secrets && cp projects/_template/secrets.env.example .secrets/APP_A.env   # isi nilai asli
@@ -49,7 +51,7 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
    python3 scripts/qa_feature.py where
    ```
    Daftarkan di `projects/_registry.yaml` dan tambahkan istilah identitas aplikasi ke `.secrets/denylist.txt` (satu per baris).
-4. Mulai fitur: `python3 scripts/qa_feature.py init <nama-fitur>` lalu jalankan skill sesuai modul:
+5. Mulai fitur: `python3 scripts/qa_feature.py init <nama-fitur>` lalu jalankan skill sesuai modul:
 
 | Modul | Skill | Output utama |
 | --- | --- | --- |
@@ -58,8 +60,12 @@ docs/                             PANDUAN_PENGGUNAAN_QA_SKILLS.md
 | M4a UI Web | `browser-qa-execution` | `runs/`, `reports/` |
 | M4b UI Mobile | `mobile-qa-execution` | `plans/`, `runs/`, `reports/` |
 | M4d Database | `database-qa-validation` | bukti DB di folder run |
-| M7 Dokumen formal | `convert-document` / `convert-with-calculation` | `.docx` / `.pdf` |
+| M7 Dokumen formal | `convert-with-calculation` (`--no-calc` = konversi saja) | `.docx` / `.pdf` |
 | M8 Learning | `qa-review-learning` | `qa-learnings.md` / `projects/<slug>/learnings.md` |
+
+**Eksekusi dua fase (web & mobile):** fase 1 = eksplorasi interaktif lewat MCP *hanya* untuk target yang belum terbukti;
+fase 2 = runner batch tanpa AI. Urutan run: `npm run qa:ready -- <plan>` (gerbang) → `npm run qa:run:web -- <plan>` /
+`npm run qa:run:mobile -- <plan>` → baca `<run>/triage.md` → eksplorasi terarah bila perlu → run ulang `--only <TC>`.
 
 Panduan langkah demi langkah: `docs/PANDUAN_PENGGUNAAN_QA_SKILLS.md`.
 

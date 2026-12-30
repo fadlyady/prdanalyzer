@@ -11,8 +11,16 @@ Aturan (keputusan user 26-27 Nov 2026):
 
   python3 scripts/qa_plan.py init <02-testcases.md> --platform web|android --role <role> [--mode safe|full|full_external|ask]
                                   [--granularity plan|tc|action] [--tc ID,ID] [--include-draft] [--out <plan.json>] [--force]
+                                  [--wave W0,W1] [--day N] [--layers ui[,db,api,log]] [--surface <nama surface web>]
+      Wave/urutan dibaca dari baris "- **Eksekusi**: W1 · #012 · …" (qa_exec_plan.py build): TC diurutkan sesuai #, wave lain
+      di luar --wave (atau di luar hari --day N dari jadwal rencana eksekusi) -> NOT IN SCOPE run ini. --layers (default ui): layer non-UI yang dipilih tetapi tidak dijalankan runner UI
+      dicatat di layers_selected_not_run (status maksimal PARTIAL); layer tidak dipilih = layers_not_in_scope.
   python3 scripts/qa_plan.py validate <plan.json>   -> skema, langkah vs TC, deklarasi mutasi & data, drift file TC
   python3 scripts/qa_plan.py summary <plan.json>    -> ringkasan scope, mutasi, aksi device, langkah manual (bahan persetujuan)
+  python3 scripts/qa_plan.py ready <plan.json> [--alias A] [--no-readiness]
+                                  -> GERBANG "plan siap batch" (fase 2 tanpa AI): validate + target di registry verified/probed
+                                     + readiness data/env + persetujuan. Lolos = langsung jalankan runner; tidak lolos = daftar
+                                     target yang perlu dieksplorasi (fase 1) saja. Exit 0 = siap.
   python3 scripts/qa_plan.py migrate <plan-lama.json> --testcases <02-testcases.md> --role <role>   (plan mobile lama -> v1)
   python3 scripts/qa_plan.py add-teardown <plan.json> [--flow <kunci flow registry>] [--alias <ALIAS>]
                                   -> tambah kasus teardown (mis. nonaktifkan data terjadwal) untuk data mutation.lifecycle="scheduled"
@@ -20,6 +28,7 @@ Aturan (keputusan user 26-27 Nov 2026):
 Plan sebagai kontrak (2026-12-01):
   - fill/select/upload WAJIB punya "value" (kunci nilai). Nilai/target boleh memuat {{TAG}}, {{secret:KEY}}, {{secret:KEY#n.name|phone}},
     {{date:+35d|iso|id-long|dd/mm/yyyy|months-ahead}} — diresolve guard saat run. {{data.*}} wajib sudah diganti nilainya.
+    Teks literal berkurung kurawal ganda (parameter template WhatsApp) ditulis {{lit:1}} / {{lit:nama}} -> diketik "{{1}}" / "{{nama}}".
   - Data penerima/orang dari .secrets TIDAK boleh ditulis literal di plan (pakai {{secret:...}}); key yang dirujuk harus ada.
   - mutation: {category, record?, lifecycle? (sent|scheduled|permanent|none), keep?, teardown?}; record = data yang boleh
     diubah/dihapus (pengganti aturan jendela TAG). Langkah boleh punya "optional": true dan "check": [{assert, expected, target?}].
@@ -30,7 +39,7 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
-from tc_parser import parse, roles_of, depends_of, not_ready_reason  # noqa: E402
+from tc_parser import parse, roles_of, depends_of, not_ready_reason, chain_of  # noqa: E402
 import qa_paths  # noqa: E402
 
 ACTIONS = ['navigate', 'click', 'dblclick', 'fill', 'select', 'check', 'uncheck', 'press', 'keyboard', 'upload', 'hover', 'reload', 'scroll', 'wait_for_selector']
@@ -45,7 +54,7 @@ PLATFORM_PREFIX = {'WEB': 'web', 'MOB': 'android', 'MOBILE': 'android', 'AND': '
 
 
 REF_RX = re.compile(r'\{\{\s*([^}]+?)\s*\}\}')
-REF_OK = re.compile(r'^(TAG|secret:[A-Z0-9_]+(#\d+(\.(name|phone))?)?|date:[+-]?\d+\s*[dwm]?(\s*\|\s*(iso|id-long|dd/mm/yyyy|months-ahead))?)$', re.I)
+REF_OK = re.compile(r'^(TAG|lit:[^}]+|secret:[A-Z0-9_]+(#\d+(\.(name|phone))?)?|date:[+-]?\d+\s*[dwm]?(\s*\|\s*(iso|id-long|dd/mm/yyyy|months-ahead))?)$', re.I)
 ASSERTS = ['visible', 'hidden', 'not_visible', 'contains_text', 'text_visible', 'text_not_visible', 'value_equals', 'attribute_equals',
            'count_equals', 'enabled', 'disabled', 'url_contains', 'toast_seen']
 LIFECYCLES = ['sent', 'scheduled', 'permanent', 'none']
@@ -65,10 +74,10 @@ def _parse_env(path):
 
 def secrets_env():
     """Isi .secrets/<profil aktif>.env (dipakai hanya untuk cek nama key & mencari data pribadi literal; nilai tidak pernah dicetak)."""
-    base = _parse_env(os.path.join(ROOT, '.env'))
+    base = _parse_env(qa_paths.env_file())
     alias = (os.environ.get('QA_ACTIVE_PROFILE') or base.get('QA_ACTIVE_PROFILE') or '').strip()
     if not alias: return None, {}
-    return alias, _parse_env(os.path.join(ROOT, '.secrets', f'{alias}.env'))
+    return alias, _parse_env(qa_paths.secrets_file(alias))
 
 
 def personal_values(env):
@@ -180,20 +189,51 @@ def cmd_init(args):
     }
     if platform == 'android':
         plan.update({'installPolicy': 'use_installed', 'supportFiles': []})
+    if platform == 'web':
+        surf = web_surface(opt(args, '--surface'))
+        if surf.get('url_var'):
+            plan['urlVar'] = surf['url_var']
+        if isinstance(surf.get('login'), dict):
+            plan['login'] = {k: str(v) for k, v in surf['login'].items() if k in ('username', 'password', 'submit') and v}
     include_draft = '--include-draft' in args
+    waves = [w.strip().upper() for w in (opt(args, '--wave') or '').split(',') if w.strip()]
+    layers = [x.strip().upper() for x in (opt(args, '--layers') or 'ui').split(',') if x.strip()]
+    day = int(opt(args, '--day')) if opt(args, '--day') else None
+    if day:
+        plan['day'] = day
+    plan['layers'] = [x.lower() for x in layers]
+    if waves:
+        plan['waves'] = waves
     for t in tcs:
+        em = re.search(r'(W[0-5])\s*·\s*#(\d+)', t.get('eksekusi') or '')
+        wave, order = (em.group(1), int(em.group(2))) if em else (None, None)
+        if waves and wave and wave not in waves:
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'wave {wave} di luar run ini ({",".join(waves)})'})
+            continue
+        dm = re.search(r'hari\s+(\d+)', t.get('eksekusi') or '')
+        if day and dm and int(dm.group(1)) != day:
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'dijadwalkan hari {dm.group(1)} (run hari {day})'})
+            continue
         troles = roles_of(t.get('role'))
         if role not in troles:
             plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'role {", ".join(troles) or "(kosong)"} — jalankan di run role tersebut'})
             continue
-        why = not_ready_reason(t)
+        if str(t.get('mode') or '').strip().lower() == 'manual':
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': 'Mode manual — dijalankan QA lewat lembar "Urutan Eksekusi" (qa_manual_results.py), bukan runner'})
+            continue
+        exp_layers = [layer_of(e) for e in (t.get('expected') or [])]
+        if exp_layers and 'UI' not in exp_layers and not (set(exp_layers) & set(layers)):
+            nl = ', '.join(sorted(set(exp_layers)))
+            plan['not_in_scope'].append({'id': t['id'], 'title': t.get('title', ''), 'reason': f'layer {nl} tidak dipilih run ini (--layers {",".join(layers)})'})
+            continue
+        why = not_ready_reason(t, platform)
         if why and not (include_draft and why.startswith('Status')):
             plan['blocked'].append({'id': t['id'], 'title': t.get('title', ''), 'priority': t.get('priority', ''), 'reason': why})
             continue
         steps = []
         for i, s in enumerate(t.get('steps') or [], 1):
             m = re.search(r'\[MUTATION(?::([a-z_]+))?\]', s, re.I)
-            desc = re.sub(r'\s*\[MUTATION[^\]]*\]', '', s).strip()
+            desc = re.sub(r'\s*\[(MUTATION|USES)[^\]]*\]', '', s).strip()
             st = {'id': f'S{i}', 'tcStep': i, 'desc': desc}
             st.update({'action': 'TODO', 'target': {}} if platform == 'web' else {'do': 'TODO', 'target': {}})
             if m:
@@ -208,16 +248,30 @@ def cmd_init(args):
                 steps.append({'id': f'E{j}', 'tcExpected': j, 'desc': re.sub(r'^\s*\[UI\]\s*', '', e), 'assert': 'TODO', 'target': {}})
         entry = {'id': t['id'], 'title': t.get('title', ''), 'priority': t.get('priority', ''), 'roles': troles,
                  'depends_on': depends_of(t), 'steps': steps, 'expected': t.get('expected') or []}
+        if wave:
+            entry['wave'] = wave; entry['order'] = order
+        ch = chain_of(t)
+        if ch:
+            entry['chain'] = {'name': ch[0], 'pos': ch[1]}  # runner mem-BLOCK anggota bila anggota sebelumnya tidak PASSED (D-049)
+        if (t.get('resources') or '').strip():
+            entry['resources'] = t['resources'].strip()  # dicatat runner ke runs/resource_usage.jsonl (CS-32)
         if layers_out:
-            entry['layers_not_in_scope'] = sorted(set(layers_out))
+            sel = sorted({x for x in layers_out if x in layers})
+            nis = sorted({x for x in layers_out if x not in layers})
+            if nis:
+                entry['layers_not_in_scope'] = nis
+            if sel:
+                entry['layers_selected_not_run'] = sel
         plan['testcases'].append(entry)
+    if all(isinstance(c.get('order'), int) for c in plan['testcases']) and plan['testcases']:
+        plan['testcases'].sort(key=lambda c: c['order'])
     os.makedirs(os.path.dirname(out), exist_ok=True)
     if os.path.exists(out) and '--force' not in args:
         sys.exit(f'{rel(out)} sudah ada (pakai --force untuk menimpa).')
     json.dump(plan, open(out, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     todo = sum(len(t['steps']) for t in plan['testcases'])
     print(f'Kerangka plan: {rel(out)} — role {role}, {len(plan["testcases"])} TC {platform} ({todo} langkah perlu diisi), '
-          f'{len(plan["blocked"])} BLOCKED (belum siap), {len(plan["not_in_scope"])} NOT IN SCOPE (role lain).')
+          f'{len(plan["blocked"])} BLOCKED (belum siap), {len(plan["not_in_scope"])} NOT IN SCOPE (role/wave lain).')
     others = [r for r in roles if r != role]
     if others:
         print(f'Role lain di file ini: {", ".join(others)} -> buat plan/run terpisah (--role <role>).')
@@ -225,7 +279,7 @@ def cmd_init(args):
 
 def _check_mutation(m, loc, plan, src_tc, errs, warns):
     if m.get('category') not in RISK: errs.append(f'{loc}: mutation.category tidak valid')
-    if m.get('category') == 'financial': warns.append(f'{loc}: finansial tetap diblokir kecuali QA_FINANCIAL_SANDBOX=true')
+    if m.get('category') == 'financial': warns.append('\x00FIN ' + loc)  # digabung jadi satu baris di validate
     if m.get('category') == 'external' and plan.get('mode') not in ('full_external', 'ask'): errs.append(f'{loc}: external butuh mode full_external/ask')
     if m.get('allowUntagged'):
         data = str(m.get('data') or '').strip()
@@ -267,6 +321,8 @@ def validate(plan_path):
     platform = plan.get('platform')
     if plan.get('schema') != 'qa-plan/v1': errs.append('schema harus qa-plan/v1')
     if platform not in ('web', 'android'): errs.append('platform harus web|android')
+    if plan.get('login') is not None and not (isinstance(plan['login'], dict) and all(k in ('username', 'password', 'submit') and isinstance(v, str) for k, v in plan['login'].items())):
+        errs.append('login harus objek {username?, password?, submit?} berisi selector (string)')
     if not str(plan.get('role') or '').strip(): errs.append('role wajib diisi (1 run = 1 role)')
     if plan.get('mode') not in ('safe', 'ask', 'full', 'full_external'): errs.append('mode harus safe|ask|full|full_external')
     if plan.get('approval_granularity') not in ('plan', 'tc', 'action'): errs.append('approval_granularity harus plan|tc|action')
@@ -275,8 +331,8 @@ def validate(plan_path):
     role = str(plan.get('role') or '').lower()
     src = (plan.get('source') or {}).get('testcases')
     src_map = None
-    if src and os.path.exists(os.path.join(ROOT, src)):
-        sp = os.path.join(ROOT, src); src_map = {t['id']: t for t in parse(open(sp, encoding='utf-8').read())}
+    if src and os.path.exists(qa_paths.data_path(src)):
+        sp = qa_paths.data_path(src); src_map = {t['id']: t for t in parse(open(sp, encoding='utf-8').read())}
         if (plan.get('source') or {}).get('sha256') != sha(sp):
             warns.append(f'file test case berubah sejak plan dibuat ({src}) — pastikan langkah plan masih sesuai.')
     elif src:
@@ -370,10 +426,68 @@ def validate(plan_path):
              for s in c.get('steps') or [] if isinstance(s, dict) and (s.get('mutation') or {}).get('lifecycle') == 'scheduled' and not (s.get('mutation') or {}).get('keep')]
     if sched and not plan.get('teardown'):
         warns.append(f'{len(sched)} data terjadwal tanpa teardown (keputusan user: nonaktifkan di akhir run) — jalankan: python3 scripts/qa_plan.py add-teardown {rel(plan_path)}')
+    extra_lints(plan, src_map, platform, errs, warns)
+    fin = [w[5:] for w in warns if w.startswith('\x00FIN ')]
+    warns[:] = [w for w in warns if not w.startswith('\x00FIN ')]
+    if fin:  # satu baris, bukan per langkah (policy.js: financialApproved di dialog atau QA_FINANCIAL_SANDBOX=true)
+        warns.append(f'{len(fin)} langkah financial ({", ".join(sorted({x.split("/")[0] for x in fin}))}): hanya jalan bila "finansial" '
+                     'dicentang terpisah di dialog persetujuan plan (atau QA_FINANCIAL_SANDBOX=true); tanpa itu langkah diblokir -> PARTIAL')
     if platform == 'android':
         for f in plan.get('supportFiles') or []:
             if '/' in str(f) or '..' in str(f): errs.append(f'supportFiles: "{f}" harus nama file (dicari di test-data/files fitur lalu runner-skill/testcase-support/fixtures/)')
     return plan, errs, warns
+
+
+CONFIRM_RX = re.compile(r'\b(ya|hapus|konfirmasi|lanjut|ok|setuju|yes|confirm|delete|nonaktifkan|tutup)\b', re.I)
+
+
+def web_surface(name=None):
+    """Surface web dari project.yaml profil aktif (url_var, login). --surface memilih; tanpa itu surface web pertama yang punya login/url_var."""
+    try:
+        import exec_plan as XP  # noqa: E402
+        alias = secrets_env()[0]
+        pdir = qa_paths.project_dir(alias) if alias else None
+        surfs = (XP.read_yaml(os.path.join(pdir, 'project.yaml')).get('surfaces') or {}) if pdir else {}
+    except Exception:  # noqa: BLE001
+        return {}
+    webs = {k: v for k, v in surfs.items() if isinstance(v, dict) and v.get('platform') == 'web'}
+    if name:
+        return webs.get(name) or {}
+    return next((v for v in webs.values() if v.get('login') or v.get('url_var')), {})
+
+
+def extra_lints(plan, src_map, platform, errs, warns):
+    """Lint kualitas plan (CS-33): akun ambigu, P1/P2 tanpa asersi, aksi berdialog tanpa konfirmasi, manual tanpa instruksi."""
+    role = str(plan.get('role') or '').lower()
+    try:
+        alias = secrets_env()[0]
+        pdir = qa_paths.project_dir(alias) if alias else None
+        import exec_plan as XP  # noqa: E402
+        proj = XP.read_yaml(os.path.join(pdir, 'project.yaml')) if pdir else {}
+    except Exception:  # noqa: BLE001
+        proj = {}
+    accs = (((proj.get('roles') or {}).get(role) or {}).get('accounts')) or []
+    mapped = ((proj.get('platform_accounts') or {}).get(platform) or {}).get(role)
+    if len(accs) > 1 and not plan.get('account') and not mapped:
+        warns.append(f'role {role} punya {len(accs)} akun ({", ".join(accs)}) tetapi plan tanpa "account" dan project.yaml › platform_accounts.{platform}.{role} kosong — runner akan berhenti meminta pilihan akun')
+    for c in plan.get('testcases') or []:
+        if not isinstance(c, dict) or c.get('charterSlot') or c.get('setupRef'):
+            continue
+        steps = list(iter_steps(c.get('steps')))
+        prio = str(c.get('priority') or '')[:2].upper()
+        if platform == 'web' and prio in ('P1', 'P2') and steps and not any((s or {}).get('check') for s in steps):
+            warns.append(f"{c.get('id')} ({prio}): tidak ada check di plan — hasil maksimal PASSED (LOW CONFIDENCE); tambahkan asersi teks/ID untuk expected utama")
+        for i, s in enumerate(steps):
+            if not isinstance(s, dict):
+                continue
+            cat = (s.get('mutation') or {}).get('category')
+            if platform == 'web' and cat in ('delete', 'state_change'):
+                nxt = steps[i + 1] if i + 1 < len(steps) else {}
+                txt = json.dumps((nxt or {}).get('target') or {}, ensure_ascii=False) + ' ' + str((nxt or {}).get('desc') or '')
+                if not CONFIRM_RX.search(txt):
+                    warns.append(f"{c.get('id')}/{s.get('id')}: {cat} biasanya memunculkan dialog konfirmasi — langkah berikutnya bukan klik konfirmasi/tutup (risiko blocked-by-overlay)")
+            if 'manual' in s and not str(s.get('manual') or '').strip():
+                errs.append(f"{c.get('id')}/{s.get('id')}: langkah manual tanpa instruksi — tulis apa yang dilakukan & dilihat penguji")
 
 
 def summary(plan):
@@ -456,8 +570,7 @@ def cmd_add_teardown(args):
         sys.exit(f'Registry selector tidak ada: {rel(sel_dir)}/')
     reg = qa_paths.load_registry(sel_dir, alias)
     try:
-        import yaml  # noqa: F401
-        sets = (yaml.safe_load(open(qa_paths.project_path('data_sets', alias), encoding='utf-8')) or {}).get('staging', {})
+        sets = qa_paths.load_sets(alias, qa_paths.feature_dir_of(path_))[0]  # project + overlay fitur
     except Exception:  # noqa: BLE001
         sets = {}
 
@@ -499,6 +612,106 @@ def cmd_add_teardown(args):
     print(f'{made} kasus teardown ditambahkan ke {rel(path_)}. Jalankan validate lalu setujui ulang plan.')
 
 
+def lease_budget_rows(path_, plan, row):
+    """5. lease akun tidak dipegang run lain; 6. kuota akun (resources.yaml) cukup untuk TC plan (CS-32)."""
+    if not plan:
+        return row(5, 'lease akun', True, 'plan tidak terbaca'), row(6, 'kuota akun', True, '-')
+    fdir = os.path.dirname(os.path.dirname(os.path.abspath(path_))); pdir = os.path.dirname(os.path.dirname(fdir))
+    sys.path.insert(0, HERE)
+    import exec_plan as XP  # noqa: E402
+    import qa_resource as QR  # noqa: E402
+    project = XP.read_yaml(os.path.join(pdir, 'project.yaml')); res = XP.read_yaml(os.path.join(pdir, 'resources.yaml'))
+    pf = plan.get('platform', 'web'); role = plan.get('role', '')
+    acc = re.sub(r'^USER_', '', str(plan.get('account') or '')) or XP.account_for(role, pf, project)
+    held = [l for l in QR.read_locks(pdir) if l.get('account') == acc and l['state'] == 'aktif']
+    ok5 = row(5, f'lease akun {acc}', not held, f"dipakai {held[0].get('owner')} ({held[0].get('feature')}/{held[0].get('plan')})" if held else 'bebas')
+    kinds = res.get('kinds') or {}
+    need = {}
+    for c in plan.get('testcases') or []:
+        for k, n, who in XP.parse_resources(c.get('resources')):
+            a2 = acc if (not who or who.lower() == role.lower()) else XP.account_for(who, pf, project)
+            need[(k, a2)] = need.get((k, a2), 0) + n
+    if not need or not kinds:
+        return ok5, row(6, 'kuota akun', True, 'tidak ada Resources di plan' if not need else 'resources.yaml belum ada')
+    used = XP.usage_in_period(XP.read_ledger(fdir), kinds, datetime.now())
+    short = []
+    for (k, a2), n in sorted(need.items()):
+        q = (kinds.get(k) or {}).get('quota_per_day')
+        if q is not None and used.get((k, a2), 0) + n > float(q):
+            short.append(f'{k}@{a2} butuh {n:g}, sisa {float(q) - used.get((k, a2), 0):g}')
+    return ok5, row(6, 'kuota akun cukup untuk plan', not short, '; '.join(short) or ', '.join(f'{k}@{a2} {n:g}' for (k, a2), n in sorted(need.items())))
+
+
+def cmd_ready(args):
+    """Gerbang plan siap batch (keputusan user 2026-12-01). Hanya membaca file — tanpa browser/HP, tanpa AI."""
+    path_ = args[0]
+    alias = opt(args, '--alias') or secrets_env()[0]
+    if not alias: sys.exit('--alias wajib (atau QA_ACTIVE_PROFILE di .env).')
+    plan, errs, warns = validate(path_)
+    rows_out = []
+    def row(n, name, ok, note):
+        rows_out.append((n, name, ok, note)); return ok
+    ok1 = row(1, 'validate (kontrak plan)', not errs, f'{len(errs)} error' + (f' — {errs[0]}' if errs else '') + (f' | {len(warns)} peringatan' if warns else ''))
+    # 2. cakupan selector
+    sys.path.insert(0, HERE)
+    import qa_selectors as qs  # noqa: E402
+    try:
+        cov = qs.coverage(alias, path_) if plan else []
+    except SystemExit as e:  # sets.yaml tanpa blok env dsb.
+        cov = []; errs.append(str(e))
+    bad = [r for r in cov if r['status'] in ('BARU', 'BELUM_TERBUKTI', 'STALE')]
+    dyn = [r for r in cov if r['status'] == 'DINAMIS']
+    cnt = {}
+    for r in cov: cnt[r['status']] = cnt.get(r['status'], 0) + 1
+    ok2 = row(2, 'target selector terbukti (verified/probed)', bool(cov) and not bad or (not cov and plan is not None),
+              ', '.join(f'{k} {v}' for k, v in sorted(cnt.items())) or 'tidak ada target')
+    # 3. readiness data & env
+    ok3 = True
+    if '--no-readiness' in args:
+        row(3, 'readiness data & env', True, 'dilewati (--no-readiness)')
+    else:
+        import subprocess
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'qa_readiness.py'), 'run', path_], capture_output=True, text=True)
+        last = (r.stdout.strip().splitlines() or [''])[-1]
+        ok3 = row(3, 'readiness data & env', r.returncode == 0, last[:160])
+    # 4. persetujuan (HMAC diverifikasi server/runner saat qa_load_plan)
+    ap_p = re.sub(r'\.json$', '', path_) + '.approval.json'
+    ok4 = False; note4 = 'belum disetujui — node scripts/qa_plan_approve.mjs ' + rel(path_)
+    if os.path.isfile(ap_p):
+        try:
+            ap = json.load(open(ap_p, encoding='utf-8'))
+            sha = hashlib.sha256(open(path_, 'rb').read()).hexdigest()
+            exp = ap.get('expires_at')
+            if ap.get('plan_sha256') != sha: note4 = 'plan berubah setelah disetujui — setujui ulang'
+            elif exp and datetime.fromisoformat(exp.replace('Z', '+00:00')).timestamp() < datetime.now().timestamp(): note4 = f'persetujuan kedaluwarsa ({exp}) — setujui ulang'
+            elif ap.get('decision') != 'approved': note4 = 'status persetujuan bukan approved'
+            else: ok4 = True; note4 = f"disetujui {ap.get('approved_by', '-')} s/d {exp or '-'}"
+        except Exception as e:  # noqa: BLE001
+            note4 = f'file persetujuan tidak terbaca ({e})'
+    row(4, 'persetujuan plan', ok4, note4)
+    ok5, ok6 = lease_budget_rows(path_, plan, row)
+    ready = ok1 and ok2 and ok3 and ok4 and ok5 and ok6
+    print(f'# Gerbang plan siap batch — {rel(path_)}\n')
+    for n, name, ok, note in rows_out:
+        print(f"{n}. [{'OK' if ok else 'BELUM'}] {name}: {note}")
+    if dyn:
+        print(f'\nCatatan: {len(dyn)} target dinamis (posisi/near) di-resolve saat run — tidak butuh registry, confidence maks. LOW.')
+    if bad:
+        print('\n## FASE 1 hanya untuk target berikut (eksplorasi terarah, read-only)')
+        by_page = {}
+        for r in bad: by_page.setdefault(r.get('page') or '-', []).append(r)
+        for pg, rs in by_page.items():
+            print(f'- halaman {pg}:')
+            for r in rs[:40]:
+                print(f"    {r['tc']}/{r['step']}: {r['status']} {json.dumps(r['target'], ensure_ascii=False)}{' (' + r['element'] + ' ' + str(r['confidence']) + ')' if r['element'] else ''}")
+        web = (plan or {}).get('platform', 'web') == 'web'
+        print('\nLangkah fase 1: ' + ('qa_probe_targets (read-only) per halaman -> python3 scripts/qa_selectors.py harvest-probe --alias ' + alias + ' --run <run>'
+              if web else 'qa_inspect_screen / mcp/mobile-probe -> update_ui_knowledge.py -> python3 scripts/qa_selectors.py sync-mobile --alias ' + alias) + ' -> ulangi gerbang.')
+    runner = 'mcp/browser-qa/runner/run_plan.mjs' if (plan or {}).get('platform', 'web') == 'web' else 'mcp/mobile-qa/runner/run_plan.mjs'
+    print(f"\n{'SIAP BATCH' if ready else 'BELUM SIAP'}" + (f' — jalankan: node {runner} {rel(path_)}' if ready else ''))
+    sys.exit(0 if ready else 1)
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__); sys.exit(1)
@@ -509,6 +722,8 @@ def main():
         return cmd_add_teardown(args)
     if cmd == 'migrate':
         return cmd_migrate(args)
+    if cmd == 'ready':
+        return cmd_ready(args)
     plan, errs, warns = validate(args[0])
     if cmd == 'validate':
         for w in warns: print(f'PERINGATAN: {w}')

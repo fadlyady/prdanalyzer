@@ -4,7 +4,9 @@ QA Guard Scan — penjaga commit agnostik (P8 Pondasi Workflow).
 
 Menolak commit yang memuat:
   1. Nilai rahasia: setiap nilai di .env, .secrets/*.env, mcp/database-qa/.env.docker
-  2. Istilah terlarang lokal: .secrets/denylist.txt (identitas aplikasi/organisasi/data uji)
+  2. Istilah terlarang lokal: .secrets/denylist.txt (identitas aplikasi/organisasi/data uji) dan identitas setiap project
+     lokal yang dibaca otomatis dari projects/<slug>/project.yaml (slug, display_name, live_app, detect_keywords yang memuat
+     nama produk atau package) — penjaga agnostik: kode/skill/standar yang di-commit tidak boleh menyebut aplikasi tertentu
   3. Pola rahasia umum: private key, token cloud, JWT, password berisi nilai
   4. Email dengan domain di luar allowlist contoh
   5. Path terlarang: rahasia, profil aplikasi, artefak kerja, evidence, build
@@ -73,11 +75,73 @@ def read_env_values():
                 vals.add(v)
     return vals
 
+def secret_matchers(vals):
+    """[(nilai, fungsi cocok)]. Nilai pendek (<8) atau numerik saja dicocokkan sebagai TOKEN UTUH agar nomor/angka
+    dummy di kode tidak dianggap bocor (mis. PIN 6 digit di dalam nomor telepon contoh); nilai lain dicocokkan substring."""
+    out = []
+    for v in vals:
+        if len(v) < 8 or v.isdigit():
+            rx = re.compile(r'(?<![0-9A-Za-z])' + re.escape(v) + r'(?![0-9A-Za-z])')
+            out.append((v, lambda line, rx=rx: rx.search(line) is not None))
+        else:
+            out.append((v, lambda line, v=v: v in line))
+    return out
+
+def read_generic_terms():
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib', 'guard_generic_terms.txt')
+    if not os.path.isfile(p):
+        return set()
+    return {l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')}
+
+def filter_testdata(vals, generic):
+    """Buang nilai TC lokal yang hampir pasti generik: satu kata < 8 karakter, atau istilah UI umum."""
+    out = set()
+    for v in vals:
+        if (' ' not in v and len(v) < 8) or v.lower() in generic:
+            continue
+        out.add(v)
+    return out
+
 def read_denylist():
     p = os.path.join(ROOT, '.secrets', 'denylist.txt')
     if not os.path.isfile(p):
         return []
     return [l.strip().lower() for l in open(p, encoding='utf-8') if l.strip() and not l.startswith('#')]
+
+COMMON_WORDS = {'customer', 'dashboard', 'admin', 'portal', 'mobile', 'service', 'simulasi', 'chat', 'apps', 'aplikasi', 'website',
+                'store', 'shop', 'seller', 'merchant', 'partner', 'internal', 'staging', 'project', 'produk', 'sample', 'contoh'}
+
+
+def read_project_identity():
+    """Istilah identitas project lokal dari projects/*/project.yaml (selain _template): slug, display_name, live_app,
+    detect_keywords yang memuat package (ada titik) atau token khas nama produk (≥5 huruf, bukan kata umum)."""
+    terms = set()
+    base = os.path.join(ROOT, 'projects')
+    for slug in (sorted(os.listdir(base)) if os.path.isdir(base) else []):
+        f = os.path.join(base, slug, 'project.yaml')
+        if slug.startswith(('_', '.')) or not os.path.isfile(f):
+            continue
+        try:
+            import yaml
+            y = yaml.safe_load(open(f, encoding='utf-8')) or {}
+        except Exception:  # noqa: BLE001
+            continue
+        name = str(y.get('display_name') or '').strip()
+        for v in (y.get('slug') or slug, name):
+            if v and len(v) >= 5 and not v.startswith('<'):
+                terms.add(str(v).lower())
+        ident = {w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9]{4,}', f'{name} {slug}') if w.lower() not in COMMON_WORDS}
+        ident = {w for w in ident if not any(w != o and o in w for o in ident)} or ident  # buang gabungan (slug) bila tokennya ada
+        for s in (y.get('surfaces') or {}).values():
+            if isinstance(s, dict) and s.get('live_app'):
+                terms.add(str(s['live_app']).lower())
+        for k in y.get('detect_keywords') or []:
+            k = str(k).strip().lower()
+            if '.' in k or any(re.search(r'\b' + re.escape(w) + r'\b', k) for w in ident):
+                terms.add(k)
+        terms |= {w for w in ident if re.search(r'\b' + re.escape(w) + r'\b', ' '.join(map(str, y.get('detect_keywords') or [])).lower())}
+    return sorted(terms)
+
 
 def read_work_testdata():
     """Nilai dalam kutip dari TC lokal (projects/*/features/**/02-testcases.md): nama/nomor/opsi uji milik aplikasi.
@@ -132,7 +196,7 @@ def content_of(path, staged):
 def main(args):
     staged = '--staged' in args
     files = file_list(args)
-    secrets, deny = read_env_values(), read_denylist()
+    secrets, deny = secret_matchers(read_env_values()), read_denylist() + read_project_identity()
     findings = []
     for f in files:
         rel = f.replace('\\', '/')
@@ -146,8 +210,8 @@ def main(args):
         low = text.lower()
         for i, line in enumerate(text.splitlines(), 1):
             l = line.lower()
-            for v in secrets:
-                if v in line:
+            for v, hit in secrets:
+                if hit(line):
                     findings.append((rel, i, 'secret-value', mask(v)))
             for t in deny:
                 if t in l:
@@ -161,7 +225,7 @@ def main(args):
                     findings.append((rel, i, 'email', mask(m.group(0))))
     # Peringatan: data uji dari TC lokal muncul di baris yang baru ditambahkan (tidak menolak commit)
     if staged:
-        tdata = read_work_testdata()
+        tdata = filter_testdata(read_work_testdata(), read_generic_terms())
         warns = []
         for f in files:
             if re.match(r'^(work|projects)/', f):
@@ -171,9 +235,12 @@ def main(args):
                     if re.search(r'(?<![\w])' + re.escape(v) + r'(?![\w])', line):
                         warns.append((f, mask(v)))
         if warns:
-            print(f'[QA GUARD] PERINGATAN: {len(warns)} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
-            for f, v in sorted(set(warns))[:50]:
+            print(f'[QA GUARD] PERINGATAN: {len(set(warns))} nilai dari TC lokal (data uji/label aplikasi) muncul di baris baru:')
+            uniq = sorted(set(warns))
+            for f, v in uniq[:20]:
                 print(f'  {f}  {v}')
+            if len(uniq) > 20:
+                print(f'  … dan {len(uniq) - 20} lainnya')
             print('  Bila itu data uji/nama aplikasi, ganti dengan contoh generik sebelum push (tambahkan ke .secrets/denylist.txt agar diblokir).')
     if findings:
         print(f'[QA GUARD] DITOLAK: {len(findings)} temuan pada {len({x[0] for x in findings})} file.')

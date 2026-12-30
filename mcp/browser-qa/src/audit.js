@@ -75,7 +75,8 @@ export const maskText = s => String(s ?? '')
   .replace(/\b\d{10,15}\b/g, m => `${m.slice(0, 4)}******`);
 
 // ---------- Rujukan data ----------
-const REF = /\{\{\s*(TAG|secret:[A-Z0-9_]+(?:#\d+(?:\.(?:name|phone))?)?|date:[^}]+)\s*\}\}/g;
+// {{lit:X}} = teks literal "{{X}}" (mis. parameter template WhatsApp {{1}} / {{nama}}) — tidak diresolve sebagai rujukan.
+const REF = /\{\{\s*(TAG|lit:[^}]+|secret:[A-Z0-9_]+(?:#\d+(?:\.(?:name|phone))?)?|date:[^}]+)\s*\}\}/g;
 export const hasRef = s => typeof s === 'string' && new RegExp(REF.source).test(s);
 export const refsIn = s => (typeof s === 'string' ? [...s.matchAll(new RegExp(REF.source, 'g'))].map(m => m[1].trim()) : []);
 
@@ -117,6 +118,7 @@ export function resolveRefs(s, { tag = '', env = {}, base = new Date() } = {}) {
   const refs = []; let secret = false;
   const value = s.replace(REF, (_, inner) => {
     const r = inner.trim(); refs.push(r);
+    if (r.startsWith('lit:')) return `{{${r.slice(4).trim()}}}`;
     if (r === 'TAG') { if (!tag) throw new Error('{{TAG}} dipakai tetapi TAG run belum ada (muat plan / set mode dulu).'); return tag; }
     if (r.startsWith('date:')) return resolveDate(r.slice(5), base);
     const m = /^secret:([A-Z0-9_]+)(?:#(\d+)(?:\.(name|phone))?)?$/.exec(r);

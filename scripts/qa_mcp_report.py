@@ -9,13 +9,14 @@ Verdict dihitung modul tunggal scripts/lib/verdict.py. Ada PLAN_VIOLATION / muta
 rusak (actions.jsonl, mutation_ledger.jsonl) -> run INVALID: verdict tidak boleh GO/CONDITIONAL GO sebelum direview
 (menjadi INSUFFICIENT DATA dengan alasan). Audit: approval.json, data_inventory.json (data dibuat/diubah/dihapus/terkirim + teardown).
 """
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'lib'))
 from verdict import compute_verdict, verdict_summary  # noqa: E402
 
+sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
 GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 
 
@@ -67,10 +68,22 @@ def main():
         for line in open(lp, encoding='utf-8'):
             try: ledger.append(json.loads(line))
             except Exception: pass  # noqa: E701
-    # TC plan yang tidak tercatat hasilnya -> BLOCKED (tidak hilang dari laporan)
+    # TC plan yang tidak tercatat hasilnya -> BLOCKED (tidak hilang dari laporan).
+    # Run sebagian (runner batch --only): TC di luar subset TIDAK diisi, agar hasil run lain tidak tertimpa.
+    runner = load(os.path.join(run, 'runner_results.json'), {}) or {}
+    only = set(runner.get('only') or [])
     if plan:
         have = {r['id'] for r in res}
+        if not only:
+            for b in plan.get('blocked') or []:
+                if b['id'] not in have:
+                    res.append({'id': b['id'], 'title': b.get('title', ''), 'priority': b.get('priority'), 'status': 'BLOCKED', 'failure_category': 'data', 'notes': f"Tidak dijalankan: {b.get('reason', '')}"}); have.add(b['id'])
+            for n in plan.get('not_in_scope') or []:
+                if n['id'] not in have:
+                    res.append({'id': n['id'], 'title': n.get('title', ''), 'priority': None, 'status': 'NOT IN SCOPE', 'notes': f"Run role {plan.get('role')}: {n.get('reason', '')}"}); have.add(n['id'])
         for c in plan.get('testcases') or []:
+            if only and c['id'] not in only:
+                continue
             if c['id'] not in have:
                 res.append({'id': c['id'], 'title': c.get('title', ''), 'priority': c.get('priority'), 'status': 'BLOCKED', 'failure_category': 'script',
                             'notes': 'Ada di plan yang disetujui tetapi hasilnya tidak dicatat (qa_record_result) — dianggap BLOCKED.'})
@@ -85,7 +98,8 @@ def main():
     inv = load(os.path.join(run, 'data_inventory.json'), {}) or {}
     pending_teardown = [x for x in inv.get('items', []) if x.get('lifecycle') == 'scheduled' and x.get('teardown') not in ('nonaktif', 'dihapus', 'keep')]
     warnings = [e for e in ledger if e.get('status') == 'WARNING']
-    v = compute_verdict(res, None, reviewed=os.path.isfile(os.path.join(run, 'review.json')))
+    restricted = bool(meta.get('restricted'))
+    v = compute_verdict(res, None, reviewed=os.path.isfile(os.path.join(run, 'review.json')), restricted=restricted)
     rec, reason = v['verdict'], verdict_summary(v)
     if invalid and rec in ('GO', 'CONDITIONAL GO'):
         rec = 'INSUFFICIENT DATA'
@@ -110,6 +124,7 @@ def main():
         'evidence_files': [{'filename': f, 'scenario': f.split('_')[0], 'timestamp': '-'} for f in sorted(os.listdir(run)) if f.endswith('.png')],
         'scope_statement': f"Scope run: layer UI web untuk {counts['total'] - counts['skip'] - counts['not_in_scope']} dari {counts['total']} TC, environment {meta.get('environment', 'staging')}. Layer API/DB: NOT IN SCOPE kecuali dicatat di kolom layer.",
         'run_validity': 'INVALID' if invalid else 'VALID',
+        'restricted': restricted,
         'plan_conformance': conf and {'plan': conf.get('plan'), 'sha': (conf.get('plan_sha256') or '')[:12], 'approved_by': conf.get('approved_by'), 'mode': conf.get('mode'),
                                       'granularity': conf.get('granularity'), 'violations': [x.get('reason') for x in conf.get('violations', [])][:20], 'cases': conf.get('cases')},
         'mutation': {'executed': len(executed), 'approved': len(approved), 'blocked': sum(1 for e in ledger if e.get('status') == 'BLOCKED'),
@@ -127,7 +142,8 @@ def main():
     parent = os.path.dirname(run)
     rep_dir = os.path.join(os.path.dirname(parent), 'reports') if os.path.basename(parent) == 'runs' else run
     os.makedirs(rep_dir, exist_ok=True)
-    out = os.path.join(rep_dir, f'Report_{os.path.basename(run)}.docx')
+    rname = 'Report_' + re.sub(r'^run_', '', os.path.basename(run)) + '.docx'
+    out = os.path.join(rep_dir, qa_paths.prefixed(os.path.dirname(rep_dir), rname) if os.path.basename(parent) == 'runs' else rname)
     subprocess.run([sys.executable, GEN, out_json, out], check=True, stdout=subprocess.DEVNULL)
     print(f"{rec} | run {'INVALID' if invalid else 'VALID'} | {counts['total']} TC | log audit {'RUSAK: ' + ', '.join(broken) if broken else 'utuh'}"
           f" | data {len(inv.get('items', []))} (teardown tertunda {len(pending_teardown)}) | laporan: {os.path.relpath(out, ROOT)}")

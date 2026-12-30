@@ -28,7 +28,7 @@ from datetime import datetime
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
 def _active_profile():
     alias = os.environ.get('QA_ACTIVE_PROFILE', '').strip()
-    envf = os.path.join(ROOT, '.env')
+    envf = os.path.join(os.path.abspath(os.environ.get('QA_DATA_ROOT') or ROOT), '.env')
     if not alias and os.path.exists(envf):
         for line in open(envf, encoding='utf-8'):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):

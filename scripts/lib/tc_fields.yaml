@@ -1,0 +1,24 @@
+# Kamus sinonim header template -> sumber field kanonik (dipakai `tc_template.py inspect` untuk MENGUSULKAN mapping).
+# Nilai string = sumber; mapping = spesifikasi kolom lengkap. Hasil inspect selalu dikonfirmasi user sebelum dipakai.
+fields:
+  project.code: [project_id, project, id_project, project_code]
+  tc.id_module: [suite_id, suite, module, modul, id_suite]
+  tc.id: [unique_id, id, tc_id, test_case_id, case_id, id_testcase]
+  tc.title: [title, judul, name, nama, scenario, skenario]
+  tc.description: [description, decription, deskripsi, desc]
+  tc.precondition: [preconditions, precondition, prasyarat, prekondisi, pre_condition]
+  tc.priority: [priority, prioritas]
+  tc.exec_class: [type, tipe, test_type, jenis]
+  tc.status: [status, status_desain, design_status]
+  tc.tags: [tags, tag, label, labels]
+  tc.steps: [steps_desc, step_desc, steps_description, langkah, test_steps]
+  tc.expected: [expected_desc, expected, expected_result, hasil_yang_diharapkan, ekspektasi]
+  tc.automation.ready: [is_automated, automated, otomatis, automation_ready]
+  tc.covers: [user_story, story, covers, requirement]
+  tc.platforms: [platforms, platform]
+  tc.layers: [layers, layer]
+  tc.role: [role, actor, aktor]
+  tc.blocked_by: [blocked_by]
+  tc.test_data: [test_data, data_uji]
+  # 'steps' (array terstruktur) & 'automation_spec' tidak punya sumber kanonik: inspect menandainya from: ai;
+  # keputusan user (K4/K7) mengisinya {value: ""} di mapping.

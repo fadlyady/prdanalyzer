@@ -21,6 +21,11 @@ sys.path.insert(0, os.path.join(HERE, 'lib'))
 from tc_parser import parse, roles_of, not_ready_reason  # noqa: E402
 from verdict import compute_verdict, verdict_summary, norm_status  # noqa: E402
 
+
+def _qp():
+    import qa_paths  # noqa: E402  (scripts/lib di sys.path)
+    return qa_paths
+
 GEN = os.path.join(ROOT, 'agents', 'skills', 'browser-qa-execution', 'scripts', 'generate_docx_report.py')
 RANK = {'FAILED': 6, 'BLOCKED': 5, 'PARTIAL': 4, 'SKIP': 3, 'PASSED_LOW': 2, 'PASSED': 1, 'UNKNOWN': 5}
 EXEC_PLATFORMS = ('web', 'android')
@@ -37,7 +42,8 @@ def feature_dir(arg):
     if os.path.isdir(arg):
         return os.path.abspath(arg)
     alias = None
-    envf = os.path.join(ROOT, '.env')
+    sys.path.insert(0, os.path.join(HERE, 'lib')); import qa_paths  # noqa: E402
+    envf = qa_paths.env_file()
     if os.path.exists(envf):
         for line in open(envf, encoding='utf-8'):
             if line.strip().startswith('QA_ACTIVE_PROFILE='):
@@ -72,8 +78,10 @@ def run_results(fdir):
         p = r.get('path')
         if not p:
             continue
-        rd = load(os.path.join(ROOT, p, 'report_data.json'))
+        rd = load(os.path.join(_qp().data_path(p), 'report_data.json'))
         if not rd:
+            continue
+        if rd.get('restricted'):  # run "Dibatasi" = bukti alur, bukan hasil uji (D-047) -> tidak menimpa hasil nyata
             continue
         platform = 'android' if (r.get('type') == 'mobile' or 'android' in str(rd.get('environment', '')).lower()) else 'web'
         when = r.get('finished_at') or r.get('registered_at') or ''
@@ -97,7 +105,7 @@ def main():
     if len(sys.argv) < 2:
         print(__doc__); sys.exit(1)
     fdir = feature_dir(sys.argv[1]); feature = os.path.basename(fdir)
-    tcf = os.path.join(fdir, '02-testcases.md')
+    tcf = _qp().artifact(fdir, 'testcases_md')
     tcs = parse(open(tcf, encoding='utf-8').read()) if os.path.exists(tcf) else []
     results, runs_used = run_results(fdir)
     rows, verdict_in, contributing = [], [], set()
@@ -137,7 +145,7 @@ def main():
     rep_dir = os.path.join(fdir, 'reports'); os.makedirs(rep_dir, exist_ok=True)
     summary = {'feature': feature, 'generated_at': datetime.now().isoformat(timespec='seconds'), 'verdict': V, 'reviewed': reviewed,
                'runs': [r for r in runs_used if r['run_id'] in contributing], 'testcases': rows, 'results_without_tc': orphans}
-    jpath = os.path.join(rep_dir, f'feature_summary_{ts}.json')
+    jpath = os.path.join(rep_dir, _qp().prefixed(fdir, f'feature_summary_{ts}.json'))
     json.dump(summary, open(jpath, 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
     md = [f'# Ringkasan fitur {feature} ({summary["generated_at"]})', '',
           f'**Verdict:** {"" if reviewed else "[DRAFT — belum semua run direview] "}{V["verdict"]} — {verdict_summary(V)}', '',

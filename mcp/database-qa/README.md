@@ -119,10 +119,10 @@ Daftarkan server ke konfigurasi AI Agent Anda (Cursor, Claude Desktop, Antigravi
       "command": "node",
       "args": ["mcp/browser-qa/src/index.js"]
     },
-    "database-qa-primary": {
+    "database-qa-1": {
       "url": "http://localhost:8081/mcp"
     },
-    "database-qa-external": {
+    "database-qa-2": {
       "url": "http://localhost:8082/mcp"
     }
   }
@@ -130,6 +130,9 @@ Daftarkan server ke konfigurasi AI Agent Anda (Cursor, Claude Desktop, Antigravi
 ```
 
 ### Jika Menggunakan Mode B (Local Stdio Process):
+
+Server didaftarkan per slot (`database-qa-1`, `-2`, `-3`) lewat `agents/shared/mcp-servers.json`; `runner.js --slot=N` memakai entri ke-N di `project.yaml › databases` profil aktif (stderr: `slot N -> db:<nama>`). `-target-db=primary|external` lama tetap dipetakan.
+
 ```json
 {
   "mcpServers": {
@@ -137,11 +140,11 @@ Daftarkan server ke konfigurasi AI Agent Anda (Cursor, Claude Desktop, Antigravi
       "command": "node",
       "args": ["mcp/browser-qa/src/index.js"]
     },
-    "database-qa-primary": {
+    "database-qa-1": {
       "command": "node",
       "args": ["mcp/database-qa/runner.js", "-target-db=primary"]
     },
-    "database-qa-external": {
+    "database-qa-2": {
       "command": "node",
       "args": ["mcp/database-qa/runner.js", "-target-db=external"]
     }

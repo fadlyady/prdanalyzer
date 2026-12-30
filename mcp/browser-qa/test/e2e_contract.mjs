@@ -1,10 +1,10 @@
 /**
  * E2E "plan sebagai kontrak" dengan Chrome sungguhan + aplikasi tiruan lokal (data sintetis).
  * Butuh Chrome dengan CDP di port 9222 (mis. `chrome --headless=new --remote-debugging-port=9222`) atau Chrome yang bisa
- * diluncurkan guard. Membuat profil sementara E2ECONTRACT (.secrets/E2ECONTRACT.env, projects/E2ECONTRACT/features/...) lalu menghapusnya.
+ * diluncurkan guard. Membuat profil sementara E2ECONTRACT di QA_DATA_ROOT sementara (bukan di repo) lalu menghapusnya.
  * Jalankan: node test/e2e_contract.mjs
  */
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -42,16 +42,17 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(r => server.listen(PORT, r));
 
-// ---------- profil sementara ----------
-const secDir = path.join(ROOT, '.secrets'); fs.mkdirSync(secDir, { recursive: true });
+// ---------- profil sementara (di QA_DATA_ROOT sementara, tidak pernah di repo) ----------
+const DROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-e2e-')); process.env.QA_DATA_ROOT = DROOT;
+const secDir = path.join(DROOT, '.secrets'); fs.mkdirSync(secDir, { recursive: true });
 const secFile = path.join(secDir, `${ALIAS}.env`);
 fs.writeFileSync(secFile, [`E2E_BASE_URL_STAGING=${BASE}`, 'USER_OWNER_1=qa-owner', 'PASS_OWNER_1=rahasia-e2e', `QA_TEST_RECIPIENTS=${SECRET_PHONE}:${SECRET_NAME}`,
   'QA_TEST_RECIPIENT_ALLOWLIST=grupQA', 'QA_MUTATION_MAX=full_external', 'QA_REQUIRE_DATA_TAG=delete,update', 'QA_NETWORK_GUARD=enforce', 'QA_NETWORK_GUARD_POST=enforce',
   'QA_APPROVAL_CHANNEL=none', 'QA_LOGIN_SUCCESS_URL_PATTERN=/app'].join('\n'));
-const feat = path.join(ROOT, 'projects', ALIAS, 'features', 'e2e-contract'); fs.mkdirSync(path.join(feat, 'plans'), { recursive: true });
+const feat = path.join(DROOT, 'projects', ALIAS, 'features', 'e2e-contract'); fs.mkdirSync(path.join(feat, 'plans'), { recursive: true });
 const sup = path.join(feat, 'test-data', 'files'); fs.mkdirSync(sup, { recursive: true }); // file uji fitur (qa-paths.json feature.test_files)
 const upFile = path.join(sup, 'e2e_contract_neg.csv'); fs.writeFileSync(upFile, '');
-const env = { QA_ACTIVE_PROFILE: ALIAS };
+const env = { QA_ACTIVE_PROFILE: ALIAS, QA_DATA_ROOT: DROOT };
 // CI tanpa layar: QA_CHROME_PATH + QA_CHROME_EXTRA_ARGS="--headless=new --no-sandbox" (guard meluncurkan & menutup Chrome sendiri)
 
 const S = (id, action, target, extra = {}) => ({ id, action, target, ...extra });
@@ -176,6 +177,6 @@ try {
 } catch (e) { failN++; console.log('FAIL  error', e.stack); }
 finally {
   await client.close().catch(() => {}); server.close();
-  fs.rmSync(secFile, { force: true }); fs.rmSync(path.join(ROOT, 'projects', ALIAS), { recursive: true, force: true });
+  fs.rmSync(DROOT, { recursive: true, force: true });
 }
 console.log(`\n${pass} PASS, ${failN} FAIL`); process.exit(failN ? 1 : 0);

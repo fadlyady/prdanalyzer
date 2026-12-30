@@ -23,12 +23,14 @@ Aturan: TC yang tidak dijalankan **tidak pernah** FAILED (selalu BLOCKED beserta
 1. **NO-GO**: ada `FAILED (product)` pada P1/P2, atau risiko Critical/High tanpa satu pun TC `PASSED` dalam scope.
 2. **CONDITIONAL GO**: tanpa kondisi NO-GO, tetapi ada `FAILED (product)` P3/P4, atau `LOW CONFIDENCE`/`PARTIAL`/`BLOCKED`
    pada P1/P2 — masing-masing dengan mitigasi tertulis dan pemilik.
-3. **GO**: tanpa kondisi di atas dan exit criteria `03-plan.md` terpenuhi.
+3. **GO**: tanpa kondisi di atas dan exit criteria `03-execution-plan` terpenuhi.
 4. Persentase (mis. weighted risk coverage, bobot 4/3/2/1) hanya dari TC yang dijalankan & lulus dalam scope; data kurang
    → `INSUFFICIENT DATA`, bukan angka default.
 5. Verdict rilis keseluruhan hanya bila gabungan scope semua run menutup semua layer AC P1/P2 yang dideklarasikan analisa.
 6. Exploratory/charter yang tidak dijalankan ditulis "tidak dijalankan" — tidak pernah PASS default.
 7. **INSUFFICIENT DATA** juga dipakai bila tidak ada TC yang benar-benar dieksekusi (semua BLOCKED/SKIP/NOT IN SCOPE).
+8. Run yang disetujui **"Dibatasi" (hanya-baca)** selalu `INSUFFICIENT DATA` (bukti alur, bukan dasar rilis) dan tidak ikut
+   status gabungan fitur (`qa_feature_summary.py`), sehingga tidak menimpa hasil run nyata (D-047).
 8. Aturan konservatif selama belum direview: FAILED tanpa `failure_category` dianggap `product`; TC tanpa prioritas dianggap P1.
 
 **Implementasi tunggal:** `scripts/lib/verdict.cjs` (runner JS) dan `scripts/lib/verdict.py` (laporan, review, kalkulasi) —
@@ -41,13 +43,13 @@ verdict, menulis `report_data.json`, laporan `reports/Report_<run>_REVIEWED.docx
 
 **Audit laporan lama:** `python3 scripts/qa_audit_reports.py` menandai run/laporan yang dibuat sebelum perbaikan P0
 (charter bawaan, verdict tidak sesuai hitung ulang) di `runs/index.json` (`audit.tainted`) dan menulis ringkasan ke
-`projects/<slug>/features/_audit/` (lokal). Laporan bertanda tidak dipakai untuk keputusan sebelum di-review ulang.
+`projects/_audit/` (lintas project, lokal). Laporan bertanda tidak dipakai untuk keputusan sebelum di-review ulang.
 
 ## 4. Evidence minimum per run (`runs/<run-id>/`)
 
 | File | Isi |
 | --- | --- |
-| `run_meta.json` | alias, environment, build/versi, versi `02-testcases.md` & `03-plan.md`, eksekutor, mode mutasi, waktu |
+| `run_meta.json` | alias, environment, build/versi, versi `02-testcases.md` & `03-execution-plan`, eksekutor, mode mutasi, waktu |
 | `run_results.json` | per TC per layer: status, confidence, failure_category, alasan, capture, daftar evidence |
 | `actions.jsonl` | jejak aksi & assertion |
 | evidence per layer | UI: screenshot sebelum mutasi, sesudah assertion, saat gagal (+ video P1); API: ringkasan request/response termasking; DB: query read-only, parameter, waktu, hasil termasking, expected vs actual; log saat gagal |

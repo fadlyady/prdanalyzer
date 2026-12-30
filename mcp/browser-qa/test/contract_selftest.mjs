@@ -30,6 +30,7 @@ ok(chainEntry(null, { x: 1 }).prev === 'GENESIS', 'entri pertama prev=GENESIS');
 const env = { QA_TEST_RECIPIENTS: '628111111111:Penerima Uji A,628222222222:Penerima Uji B', QA_TEST_RECIPIENT_ALLOWLIST: 'grupQA,628111111111', QA_SAMPLE_CUSTOMER: '628333333333' };
 const base = new Date(2026, 10, 30); // 30 Nov 2026
 ok(resolveRefs('QAAUTO REC {{TAG}}-S', { tag: 'QAAUTO-1' }).value === 'QAAUTO REC QAAUTO-1-S', '{{TAG}} diresolve');
+ok(resolveRefs('{{lit:1}} {{lit:nama}}\n{{lit:2}}', {}).value === '{{1}} {{nama}}\n{{2}}', '{{lit:X}} -> teks literal {{X}} (parameter template WhatsApp)');
 const sec = resolveRefs('{{secret:QA_TEST_RECIPIENTS#2.name}}', { env });
 ok(sec.value === 'Penerima Uji B' && sec.secret, '{{secret:KEY#2.name}} -> nama item ke-2, ditandai rahasia');
 ok(resolveRefs('{{secret:QA_TEST_RECIPIENTS#1.phone}}', { env }).value === '628111111111', '{{secret:KEY#1.phone}} -> nomor');
@@ -39,7 +40,7 @@ ok(resolveDate('+35d|months-ahead', base) === '2', 'months-ahead = 2 klik "bulan
 ok(resolveDate('+35d|months-ahead', new Date(2026, 11, 1)) === '1', 'run 1 Des: months-ahead = 1 (plan tidak terikat bulan)');
 ok(resolveDate('+35d', base) === '2027-01-04', 'format iso default');
 ok(logValue('{{secret:QA_TEST_RECIPIENTS#1.name}}', 'Penerima Uji A') === '{{secret:QA_TEST_RECIPIENTS#1.name}}', 'log: nilai rahasia ditulis sebagai rujukan');
-ok(logValue('Nomor 6281234567890', 'Nomor 6281234567890').includes('******'), 'log: nomor telepon literal disamarkan');
+ok(logValue('Nomor 6281198765432', 'Nomor 6281198765432').includes('******'), 'log: nomor telepon literal disamarkan');
 ok(secretItems(env.QA_TEST_RECIPIENTS).length === 2, 'daftar penerima .secrets terbaca');
 
 // ---- policy: penerima dari .secrets, record plan, finansial ----
